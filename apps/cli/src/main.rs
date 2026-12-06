@@ -10,7 +10,7 @@ transform <projeto> <object-id> <tx> <ty> <tz> <rx> <ry> <rz> <escala>\n\
 inspect <projeto>\n\
 validate <projeto>\n\
 export <projeto> <object-id> <novo.ply>\n\
-reconstruct <fotos> <novo-run> --colmap <executável> [--dense] [--timeout <segundos>]\n\
+reconstruct <fotos> <novo-run> --colmap <executável> [--dense] [--timeout <segundos>] [--matching-threads <n>] [--extraction-threads <n>] [--max-features <n>]\n\
 run-inspect <run>\n\
 run-cancel <run>\n\
 Ângulos em radianos, Euler XYZ; transform substitui a transformação da instância.\n\
@@ -33,6 +33,9 @@ fn run(args: &[String]) -> Result<()> {
             }
             let mut dense = false;
             let mut timeout = 600u64;
+            let mut matching_threads = 1u32;
+            let mut extraction_threads = 2u32;
+            let mut max_features = None;
             let mut i = 5;
             while i < args.len() {
                 match args[i].as_str() {
@@ -44,15 +47,31 @@ fn run(args: &[String]) -> Result<()> {
                         timeout = args[i + 1].parse()?;
                         i += 2;
                     }
+                    "--matching-threads" if i + 1 < args.len() => {
+                        matching_threads = args[i + 1].parse()?;
+                        i += 2;
+                    }
+                    "--extraction-threads" if i + 1 < args.len() => {
+                        extraction_threads = args[i + 1].parse()?;
+                        i += 2;
+                    }
+                    "--max-features" if i + 1 < args.len() => {
+                        max_features = Some(args[i + 1].parse()?);
+                        i += 2;
+                    }
                     _ => return Err("opção de reconstrução inválida".into()),
                 }
             }
-            noah_photogrammetry::reconstruct(noah_photogrammetry::Config {
+            noah_photogrammetry::reconstruct_with_options(noah_photogrammetry::Config {
                 engine: args[4].clone().into(),
                 images: args[1].clone().into(),
                 output: args[2].clone().into(),
                 dense,
                 timeout: std::time::Duration::from_secs(timeout),
+            }, noah_photogrammetry::ColmapOptions {
+                feature_extraction_threads: extraction_threads,
+                feature_matching_threads: matching_threads,
+                max_num_features: max_features,
             })?;
             println!("run concluído; exports em {}/exports", args[2]);
         }
@@ -70,13 +89,15 @@ fn run(args: &[String]) -> Result<()> {
             );
             for step in manifest.steps {
                 println!(
-                    "step={} status={:?} exit={:?} diagnostic={:?} stdout={} stderr={}",
+                    "step={} status={:?} exit={:?} signal={:?} diagnostic={:?} stdout={} stderr={}\n{}",
                     step.name,
                     step.status,
                     step.exit_code,
+                    step.exit_signal,
                     step.diagnostic,
                     step.stdout,
-                    step.stderr
+                    step.stderr,
+                    step.stderr_tail
                 );
             }
         }

@@ -27,3 +27,16 @@ Reconstrução não implica escala física ou Z-up: unidade Unknown, referencial
 reconstrução arbitrário. Não importar automaticamente na persistência E1, cujo
 schema exige origem PLY/canônico. Run contém exports e metadados próprios versionados.
 Sem GUI, alinhamento, otimização própria, cache/resume ou integração com sensores.
+
+
+## Incremento — diagnóstico de falhas e controle de matching
+
+- [x] Registro explícito do sinal de encerramento em plataformas Unix e trecho
+  final de stderr por etapa, preservando os logs completos em disco.
+- [x] Diagnóstico específico para SIGSEGV, sem assumir que a causa é RAM,
+  concorrência ou defeito do COLMAP/FLANN.
+- [x] Parâmetros configuráveis de threads de extração/matching e limite SIFT;
+  padrão de matching exaustivo com uma thread.
+- [ ] Teste em hardware real com o conjunto de 128 imagens e análise de OOM.
+- [ ] Retomada segura/cache: permanece fora deste incremento; runs novos continuam
+  isolados, sem reutilização automática de etapas.

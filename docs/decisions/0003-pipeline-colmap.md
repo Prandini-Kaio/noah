@@ -45,3 +45,21 @@ esse estado sem afirmar atividade ou retomar automaticamente.
 Validação: motor controlado para falhas e ciclo completo, dataset sintético
 renderizado para execução real CPU sparse, tentativa real de modo denso e
 relatório específico da capacidade do ambiente.
+
+
+## Robustez do processo externo e parâmetros do matching
+
+A evolução mantém o run schema 1 compatível: campos opcionais de sinal e cauda
+stderr são adicionados com defaults de desserialização. Em Unix, o adaptador
+registra o sinal real via ExitStatusExt; código de saída 139 não é usado como
+substituto. SIGSEGV recebe diagnóstico específico, sem inferir causa raiz.
+
+O COLMAP expõe threads de extração/matching e limite SIFT como parâmetros
+explícitos registrados no manifesto. O padrão usa uma thread no exhaustive
+matcher; limite máximo de características permanece no default do COLMAP até
+ser configurado pelo usuário. Não há retomada/cache automático nesta entrega:
+cada run permanece isolado e preserva logs/artefatos parciais.
+
+Validação adicional: processo de teste encerrado por SIGSEGV e verificação de
+parâmetros registrados. Execução real com 128 imagens e diagnóstico de OOM
+continuam dependentes do ambiente do usuário.
