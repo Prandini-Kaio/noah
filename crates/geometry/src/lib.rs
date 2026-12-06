@@ -270,3 +270,7 @@ impl TriangleMesh {
         &self.triangles
     }
 }
+
+pub mod cleaning;
+
+pub mod registration;

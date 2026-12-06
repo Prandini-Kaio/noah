@@ -6,110 +6,123 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+pub mod comparison;
 pub mod model;
+pub mod refinement;
+pub mod surface;
 
 pub struct Config {
     pub engine: PathBuf,
     pub images: PathBuf,
     pub output: PathBuf,
     pub dense: bool,
+    pub mesh: bool,
     pub timeout: Duration,
 }
 
-/// Parâmetros explícitos do COLMAP; matching conservador por padrão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuMode { Auto, Cpu, Cuda }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColmapOptions {
     pub feature_extraction_threads: u32,
     pub feature_matching_threads: u32,
     pub max_num_features: Option<u32>,
+    pub gpu: GpuMode,
 }
 impl Default for ColmapOptions {
-    fn default() -> Self {
-        Self { feature_extraction_threads: 2, feature_matching_threads: 1, max_num_features: None }
-    }
+    fn default() -> Self { Self { feature_extraction_threads: 2, feature_matching_threads: 1, max_num_features: None, gpu: GpuMode::Auto } }
 }
 impl ColmapOptions {
     fn validate(self) -> Result<Self> {
-        if !(1..=64).contains(&self.feature_extraction_threads)
-            || !(1..=64).contains(&self.feature_matching_threads)
-            || self.max_num_features.is_some_and(|n| !(100..=100_000).contains(&n))
-        {
+        if !(1..=64).contains(&self.feature_extraction_threads) || !(1..=64).contains(&self.feature_matching_threads)
+            || self.max_num_features.is_some_and(|n| !(100..=100_000).contains(&n)) {
             return Err("threads devem estar entre 1 e 64; max_num_features entre 100 e 100000".into());
         }
         Ok(self)
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColmapFamily { Legacy311, Modern43 }
+#[derive(Debug, Clone)]
+struct EngineInfo { family: ColmapFamily, cuda: bool }
+
 fn path(path: PathBuf) -> Result<String> {
     Ok(path.to_str().ok_or("caminho não é UTF-8")?.into())
 }
 fn args(values: &[&str]) -> Vec<String> {
     values.iter().map(|s| s.to_string()).collect()
 }
-/// Run independente do schema E1; saída permanece no referencial arbitrário SfM.
-pub fn reconstruct(config: Config) -> Result<()> {
-    reconstruct_with_options(config, ColmapOptions::default())
-}
 
-/// Reconstrói com limites de recursos configuráveis e registrados no run.
+pub fn reconstruct(config: Config) -> Result<()> { reconstruct_with_options(config, ColmapOptions::default()) }
 pub fn reconstruct_with_options(config: Config, options: ColmapOptions) -> Result<()> {
     let options = options.validate()?;
+    let prepared = preparation::provenance(&config.images)?;
     let parameters = BTreeMap::from([
-        (
-            "mode".into(),
-            if config.dense { "dense" } else { "sparse" }.into(),
-        ),
-        ("feature_gpu".into(), "false".into()),
-        ("matching_gpu".into(), "false".into()),
+        ("mode".into(), match (config.dense, config.mesh) {
+            (false, false) => "sparse", (true, false) => "dense", (false, true) => "surface_sparse", (true, true) => "surface_dense",
+        }.into()),
+        ("gpu_mode".into(), format!("{:?}", options.gpu).to_ascii_lowercase()),
         ("feature_extraction_threads".into(), options.feature_extraction_threads.to_string()),
         ("feature_matching_threads".into(), options.feature_matching_threads.to_string()),
-        ("max_num_features".into(), options.max_num_features.map_or_else(|| "colmap_default".into(), |n| n.to_string())),
+        ("max_num_features".into(), options.max_num_features.map_or_else(|| "default".into(), |n| n.to_string())),
         ("max_image_size".into(), "1600".into()),
     ]);
-    let mut job = Job::create(
-        &config.output,
-        &config.images,
-        &config.engine,
-        parameters,
-        config.timeout,
-    )?;
-    let result = execute(&mut job, config.dense, options);
+    let mut job = Job::create(&config.output, &config.images, &config.engine, parameters, config.timeout)?;
+    let result = (|| -> Result<()> {
+        if let Some(bytes) = prepared {
+            let meta: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let entries = meta["images"].as_array().ok_or("preparo inválido")?;
+            for input in &job.manifest().inputs {
+                if !entries.iter().any(|e| e["prepared"].as_str() == Some(&input.original_name) && e["sha256"].as_str() == Some(&input.sha256)) {
+                    return Err("preparo alterado durante snapshot".into());
+                }
+            }
+            write_new(&job.root().join("preparation.json"), &bytes)?;
+            job.artifact("preparation.json", "image_preparation")?;
+        }
+        execute(&mut job, config.dense, config.mesh, options)
+    })();
     if let Err(error) = result {
         job.fail(&error.to_string())?;
         return Err(format!("{error}; run preservado em {}", job.root().display()).into());
     }
     Ok(())
 }
-fn execute(job: &mut Job, dense: bool, options: ColmapOptions) -> Result<()> {
-    job.step("version", args(&["--help"]))?;
-    let version = String::from_utf8(read_bounded(
-        &job.root().join("logs/00-version.stdout.log"),
-        8 * 1024 * 1024,
-    )?)?;
-    let banner = version
-        .lines()
-        .find(|s| s.contains("COLMAP 3.11"))
-        .ok_or("adaptador requer COLMAP 3.11.x; verifique logs da versão")?;
-    job.set_engine_version(banner.trim().chars().take(4096).collect())?;
+fn execute(job: &mut Job, dense: bool, mesh: bool, options: ColmapOptions) -> Result<()> {
+    let engine = verify_engine(job)?;
+    let gpu_enabled = match options.gpu {
+        GpuMode::Cpu => false,
+        GpuMode::Auto => engine.cuda,
+        GpuMode::Cuda if engine.cuda => true,
+        GpuMode::Cuda => return Err("COLMAP instalado sem suporte CUDA; use --gpu cpu ou recompile com CUDA".into()),
+    };
+    if dense && !gpu_enabled {
+        return Err("PatchMatch Stereo requer uma build COLMAP com CUDA; use --gpu cuda ou execute sparse/surface CPU".into());
+    }
     let root = job.root().to_path_buf();
     let images = path(root.join("images"))?;
     let database = path(root.join("database.db"))?;
     fs::create_dir(root.join("sparse"))?;
-    let mut feature_args = args(&[
-        "feature_extractor", "--database_path", &database, "--image_path", &images,
-        "--ImageReader.camera_model", "SIMPLE_RADIAL", "--SiftExtraction.use_gpu", "0",
-        "--SiftExtraction.num_threads",
+
+    let (feature_group, matching_group) = match engine.family {
+        ColmapFamily::Legacy311 => ("SiftExtraction", "SiftMatching"),
+        ColmapFamily::Modern43 => ("FeatureExtraction", "FeatureMatching"),
+    };
+    let mut feature_args = args(&["feature_extractor", "--database_path", &database, "--image_path", &images, "--ImageReader.camera_model", "SIMPLE_RADIAL"]);
+    feature_args.extend([
+        format!("--{feature_group}.use_gpu"), if gpu_enabled { "1".into() } else { "0".into() },
+        format!("--{feature_group}.num_threads"), options.feature_extraction_threads.to_string(),
+        format!("--{feature_group}.max_image_size"), "1600".into(),
     ]);
-    feature_args.push(options.feature_extraction_threads.to_string());
-    feature_args.extend(args(&["--SiftExtraction.max_image_size", "1600"]));
-    if let Some(limit) = options.max_num_features {
-        feature_args.extend(args(&["--SiftExtraction.max_num_features", &limit.to_string()]));
+    if let Some(max_features) = options.max_num_features {
+        feature_args.extend(["--SiftExtraction.max_num_features".into(), max_features.to_string()]);
     }
     job.step("features", feature_args)?;
-    let mut matching_args = args(&[
-        "exhaustive_matcher", "--database_path", &database,
-        "--SiftMatching.use_gpu", "0", "--SiftMatching.num_threads",
+    let mut matching_args = args(&["exhaustive_matcher", "--database_path", &database]);
+    matching_args.extend([
+        format!("--{matching_group}.use_gpu"), if gpu_enabled { "1".into() } else { "0".into() },
+        format!("--{matching_group}.num_threads"), options.feature_matching_threads.to_string(),
     ]);
-    matching_args.push(options.feature_matching_threads.to_string());
     job.step("matching", matching_args)?;
     job.step(
         "mapping",
@@ -181,23 +194,7 @@ fn execute(job: &mut Job, dense: bool, options: ColmapOptions) -> Result<()> {
     {
         return Err("modelo referencia imagem fora do snapshot".into());
     }
-    fs::create_dir(root.join("exports"))?;
-    write_new(
-        &root.join("exports/sparse.ply"),
-        &noah_storage::ply::encode(&reconstruction.cloud),
-    )?;
-    let cameras:Vec<_>=reconstruction.cameras.iter().map(|c|serde_json::json!({"id":c.id,"model":c.model,"width":c.width,"height":c.height,"parameters":c.parameters})).collect();
-    let views:Vec<_>=reconstruction.views.iter().map(|v|serde_json::json!({"id":v.id,"camera_id":v.camera_id,"image_name":v.image_name,"world_to_camera":{"rotation_wxyz":v.rotation_wxyz,"translation":v.translation}})).collect();
-    let export = serde_json::json!({"schema_version":1,"unit":"unknown","frame":"arbitrary-right-handed-sfm","source_run":job.manifest().run_id,"selected_model":name,"input_images":job.manifest().inputs.len(),"registered_images":views.len(),"point_ids":reconstruction.point_ids,"point_count":reconstruction.cloud.positions().len(),"cameras":cameras,"views":views});
-    write_new(
-        &root.join("exports/reconstruction.json"),
-        &serde_json::to_vec_pretty(&export)?,
-    )?;
-    job.artifact("exports/sparse.ply", "sparse_point_cloud")?;
-    job.artifact("exports/reconstruction.json", "cameras_and_poses")?;
-    for file in ["cameras.txt", "images.txt", "points3D.txt"] {
-        job.artifact(&format!("model-{name}/{file}"), "colmap_text_model")?;
-    }
+    export_sparse(job, &name, &reconstruction)?;
     if dense {
         fs::create_dir(root.join("dense"))?;
         let workspace = path(root.join("dense"))?;
@@ -208,7 +205,7 @@ fn execute(job: &mut Job, dense: bool, options: ColmapOptions) -> Result<()> {
                 "--image_path",
                 &images,
                 "--input_path",
-                &path(selected)?,
+                &path(selected.clone())?,
                 "--output_path",
                 &workspace,
                 "--output_type",
@@ -246,68 +243,73 @@ fn execute(job: &mut Job, dense: bool, options: ColmapOptions) -> Result<()> {
                 "2",
             ]),
         )?;
-        validate_dense(&controlled(&root, "exports/dense.ply")?)?;
-        job.artifact("exports/dense.ply", "dense_point_cloud_colmap")?;
+        export_dense_preview(job)?;
+    }
+    if mesh {
+        surface::mesh(
+            job,
+            if dense {
+                surface::Method::PoissonDense
+            } else {
+                surface::Method::DelaunaySparse
+            },
+            &selected,
+        )?;
     }
     job.succeed()
 }
-/// Verifica envelope do PLY denso binário COLMAP XYZ/normal/RGB (27 bytes/vértice).
-fn validate_dense(path: &Path) -> Result<()> {
-    use std::io::{BufRead, BufReader};
-    let mut reader = BufReader::new(fs::File::open(path)?);
-    let mut header = Vec::new();
-    let mut total = 0;
-    loop {
-        let mut line = String::new();
-        let n = reader.by_ref().take(4097).read_line(&mut line)?;
-        total += n;
-        if n == 0 || n > 4096 || total > 65536 {
-            return Err("header PLY denso inválido".into());
-        }
-        header.push(line.trim_end().to_owned());
-        if line.trim_end() == "end_header" {
-            break;
-        }
-    }
-    let fields: Vec<_> = header
-        .iter()
-        .filter(|s| !s.starts_with("comment "))
-        .map(String::as_str)
-        .collect();
-    if fields.len() != 13
-        || fields[0] != "ply"
-        || fields[1] != "format binary_little_endian 1.0"
-        || fields[3..12]
-            != [
-                "property float x",
-                "property float y",
-                "property float z",
-                "property float nx",
-                "property float ny",
-                "property float nz",
-                "property uchar red",
-                "property uchar green",
-                "property uchar blue",
-            ]
-    {
-        return Err("formato PLY denso COLMAP não suportado".into());
-    }
-    let count: u64 = fields[2]
-        .strip_prefix("element vertex ")
-        .ok_or("contagem PLY denso ausente")?
-        .parse()?;
-    if count == 0 || count > 1_000_000 || fs::metadata(path)?.len() != total as u64 + count * 27 {
-        return Err("contagem/tamanho da nuvem densa inválido".into());
-    }
-    use std::io::Read;
-    let mut vertex = [0u8; 27];
-    for _ in 0..count {
-        reader.read_exact(&mut vertex)?;
-        for field in vertex[..24].as_chunks::<4>().0 {
-            if !f32::from_le_bytes(*field).is_finite() {
-                return Err("coordenada/normal densa não finita".into());
-            }
-        }
+
+pub(crate) fn verify_engine(job: &mut Job) -> Result<EngineInfo> {
+    job.step("version", args(&["--version"]))?;
+    let version = String::from_utf8(read_bounded(&job.root().join("logs/00-version.stdout.log"), 8 * 1024 * 1024)?)?;
+    let banner = version.lines().find(|line| line.contains("COLMAP "))
+        .ok_or("não foi possível identificar a versão do COLMAP; verifique logs da versão")?;
+    let family = if banner.contains("COLMAP 3.11.") { ColmapFamily::Legacy311 }
+        else if banner.contains("COLMAP 4.3.") { ColmapFamily::Modern43 }
+        else { return Err(format!("versão COLMAP não suportada: {}; suporte esperado: 3.11.x ou 4.3.x", banner.trim()).into()); };
+    let cuda = banner.to_ascii_lowercase().contains("with cuda");
+    job.set_engine_version(banner.trim().chars().take(4096).collect())?;
+    Ok(EngineInfo { family, cuda })
+}
+pub(crate) fn export_sparse(
+    job: &mut Job,
+    name: &str,
+    reconstruction: &noah_core::reconstruction::Reconstruction,
+) -> Result<()> {
+    let root = job.root().to_path_buf();
+    fs::create_dir(root.join("exports"))?;
+    write_new(
+        &root.join("exports/sparse.ply"),
+        &noah_storage::ply::encode(&reconstruction.cloud),
+    )?;
+    let cameras:Vec<_>=reconstruction.cameras.iter().map(|c|serde_json::json!({"id":c.id,"model":c.model,"width":c.width,"height":c.height,"parameters":c.parameters})).collect();
+    let views:Vec<_>=reconstruction.views.iter().map(|v|serde_json::json!({"id":v.id,"camera_id":v.camera_id,"image_name":v.image_name,"world_to_camera":{"rotation_wxyz":v.rotation_wxyz,"translation":v.translation}})).collect();
+    let export = serde_json::json!({"schema_version":1,"unit":"unknown","frame":"arbitrary-right-handed-sfm","source_run":job.manifest().run_id,"selected_model":name,"input_images":job.manifest().inputs.len(),"registered_images":views.len(),"point_ids":reconstruction.point_ids,"point_count":reconstruction.cloud.positions().len(),"cameras":cameras,"views":views});
+    write_new(
+        &root.join("exports/reconstruction.json"),
+        &serde_json::to_vec_pretty(&export)?,
+    )?;
+    job.artifact("exports/sparse.ply", "sparse_point_cloud")?;
+    job.artifact("exports/reconstruction.json", "cameras_and_poses")?;
+    for file in ["cameras.txt", "images.txt", "points3D.txt"] {
+        job.artifact(&format!("model-{name}/{file}"), "colmap_text_model")?;
     }
     Ok(())
 }
+pub(crate) fn export_dense_preview(job: &mut Job) -> Result<()> {
+    let root = job.root().to_path_buf();
+    let bytes = read_bounded(
+        &controlled(&root, "exports/dense.ply")?,
+        noah_storage::MAX_PLY_BYTES,
+    )?;
+    let cloud = noah_storage::colmap_ply::parse_oriented_cloud(&bytes)?;
+    job.artifact("exports/dense.ply", "dense_point_cloud_colmap")?;
+    let preview = noah_storage::ply::encode(&cloud);
+    if preview.len() as u64 > noah_storage::MAX_PLY_BYTES {
+        return Err("nuvem densa de visualização excede 64 MiB".into());
+    }
+    write_new(&root.join("exports/dense-view.ply"), &preview)?;
+    job.artifact("exports/dense-view.ply", "dense_point_cloud_preview")
+}
+
+pub mod preparation;

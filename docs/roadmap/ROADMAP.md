@@ -61,3 +61,43 @@ deste incremento. E5 tem hierarquia manual/explosão e efeito de estilhaços vis
 alinhamento guiado e instâncias repetidas ainda pendentes. E6/E7/E8 não iniciadas.
 PRs Arctic/estilhaços integrados no ramo principal em 2026-11-11.
 Continuação E4: plano E4-ANGULOS-DIMENSOES.md, relatório ../quality/E4-INSPECAO-REPORT.md.
+
+## Ajustes visuais e E5 inicial — 2026-11-12
+Autorizados estilhaços menores/dispersão maior, retorno do arame e kit de pipeline.
+Alinhamento translacional por vértices, prévia e undo guardado implementados; sem
+rotação automática/ICP. Imagens sintéticas e malhas de teste incluídas no pacote.
+Pipeline esparso real revalidado pela CLI e GUI com 12/12 imagens; dense/CUDA segue
+pendente. Plano E5-ALINHAMENTO-KIT.md; relatório ../quality/E5-KIT-REPORT.md.
+
+## Continuação — 2026-11-13: superfície E2
+Fotos → superfície Delaunay CPU e derivação de run sem repetir SfM validadas
+com COLMAP real e interface. OBJ/PLY, proveniência, sessão 6 e relatório 3.
+67 testes. Poisson CPU verificado isoladamente com normais analíticas; cadeia
+CUDA a partir de fotos continua sem validação real. Textura UV, qualidade de
+superfície, CAD e novos MVPs permanecem pendentes. Ver E2-MALHA-REPORT.md.
+
+## Preparação e limpeza — 2026-11-13
+Escopo autorizado: auditar/selecionar/redimensionar fotografias, editar nuvem,
+prévia de SOR/raio e revisões imutáveis. Próxima etapa autorizada interpretada como
+superfície da revisão sparse limpa, implementada sem repetir SfM. Incremento E2/E3,
+base para refinamento, sem declarar toda E6 (novas capturas/comparação) concluída.
+Sessão 7, relatório 4. Máscaras fotográficas e normalização fotométrica entram no
+backlog explícito; textura, CUDA real, CAD e novos sensores seguem pendentes.
+Plano PREPARO-LIMPEZA.md; evidências ../quality/PREPARO-LIMPEZA-REPORT.md.
+
+## UX e desmontagem — 2026-11-13
+Oito ajustes autorizados: diagnóstico selecionável/cópia, históricos de pastas,
+fluxo guiado, acesso à edição, inspetor estável, configurações separadas, foco de
+resultado e desmontagem. Camadas/armadura preservam fronteiras da hierarquia;
+painéis rígidos e estilhaços permanecem separados. Exemplo aninhado de 13 peças.
+Sessão 8 lê 1–7; relatório 4; preferências locais schema 1. Não conclui CAD,
+texturização, multissensor ou dense GPU. Evidências: UX-FLUXO-REPORT.md.
+
+## E6 inicial — 2026-11-15
+Autorizados resumo de pendências e próxima etapa. Novas fotos originam novo SfM
+com deduplicação SHA e proveniência; comparação sparse usa câmeras comuns,
+similaridade positiva, residual e distâncias bidirecionais amostradas. Interface,
+CLI e kit 10+2 com dois runs reais prontos. Sem herança de edição/calibração.
+Ainda pendem E2 GPU/textura/qualidade; E4 primitivas/validação física; E5
+rotação/ICP/instâncias; E6 incremental/revisões editadas; E7 sensores e E8 CAD.
+Plano E6-REVISOES.md, decisão 0014 e relatório ../quality/E6-REPORT.md.

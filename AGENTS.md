@@ -1,14 +1,14 @@
 # Instruções para agentes — NOAH 2.0
 
 ## Missão e limites
-Desenvolva uma plataforma Rust local-first para reconstrução e manipulação 3D; no ciclo atual implemente **continuação E4: ângulos e dimensões XYZ sobre Arctic/E3/E4/E5**, autorizada pelo usuário em 2026-11-10 e retomada em 2026-11-12; E2 dense continua pendente. A fotogrametria será o primeiro motor de captura em E2; LiDAR e CAD são expansões futuras, não dependências atuais.
+Desenvolva uma plataforma Rust local-first para reconstrução e manipulação 3D; no ciclo atual implemente **E6 inicial: novas fotos, revisões rastreáveis e comparação alinhada**, autorizada pelo usuário em 2026-11-15; densificação real CUDA e textura UV continuam pendentes. A fotogrametria será o primeiro motor de captura em E2; LiDAR e CAD são expansões futuras, não dependências atuais.
 
 ## Leitura obrigatória (nesta ordem)
 1. `README.md` (visão e roadmap geral)
 2. `docs/context/INDEX.md` (roteamento de contextos)
 3. `docs/context/DOMAIN.md` (invariantes)
 4. `docs/architecture/BOUNDARIES.md` (contratos)
-5. `docs/roadmap/E4-ANGULOS-DIMENSOES.md` (escopo autorizado atual; E1/E2 são a base)
+5. `docs/roadmap/E6-REVISOES.md` (escopo autorizado atual; E1/E2 são a base)
 6. `docs/quality/QUALITY.md` (critério de aceite)
 
 ## Regras operacionais

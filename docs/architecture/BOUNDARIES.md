@@ -58,3 +58,36 @@ Workspace/inspection calcula ângulo ABC e AABB montada sem I/O ou UI. Sessão 5
 persiste definições e lê 1–4; relatório 2 inclui transformações/proveniência.
 Desktop/metrology reúne formulários, anotações e cache descartável de caixas,
 invalidado por geometria, transformações e hierarquia. Contrato: ADR 0009.
+
+## Alinhamento E5 inicial e kit
+Workspace/alignment planeja/aplica translação por duas âncoras com contexto guardado;
+UI mantém preview/undo temporários, sem alterar assets. Ajustes aplicados persistem
+nos Placements da sessão 5. Desktop usa exemplos locais empacotados; reconstrução
+continua via contrato COLMAP existente. Kit não atribui escala nem representa malha
+sintética como derivada da reconstrução. ADR 0010.
+
+## Superfície E2 / sessão 6
+Adapter mantém malha PLY bruta e normalização OBJ com proveniência. Storage
+valida PLY COLMAP limitado; workspace usa RunSurface distinto de Run, preservando
+identidade e âncoras de nuvens antigas. Sessão 6 lê 1–5; relatório 3 inclui novo
+tipo de fonte. Derivação copia modelos/fotos registrados para novo run sem alterar
+o pai. Delaunay CPU validado; dense CUDA completo continua pendente. O kit agora
+inclui malha real pré-processada, com origem explícita, sem textura ou escala.
+
+## Preparação e limpeza / sessão 7
+Photogrammetry/preparation audita imagens e gera cópias selecionadas; run verifica
+e incorpora preparation.json. Geometry/cleaning faz seleção e vizinhança com kd-tree
+sem I/O. Storage/cloud_revision persiste snapshot/índices/receita com hashes;
+workspace usa fonte CloudRevision e sessão 7 (lê 1–6), relatório 4. Desktop mantém
+prévia/desfazer temporários. Surface filtra novo modelo COLMAP e observações antes
+de restaurar BIN e gerar Delaunay, preservando o pai. Contrato: ADR 0012.
+
+## UX e apresentação / sessão 8
+Desktop/preferences guarda motor e históricos por finalidade fora da sessão.
+Pipeline executa somente pelo passo Configurar; Processar/Resultados são leitura
+ou abertura/edição de saída. Inspetor mantém identidade e abas fixas. Logs somente
+leitura selecionáveis/copiáveis, limites explícitos. Workspace/disassembly calcula
+translações rígidas de fronteiras hierárquicas; world_transforms(false) segue
+montado. Painéis de superfície ficam no cache Blast, não nos assets. Sessão 8 lê
+1–7 com apresentação nova padrão radial; relatório geométrico mantém schema 4.
+Contrato: ADR 0013.
