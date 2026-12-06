@@ -142,7 +142,9 @@ fn parse(bytes: &[u8]) -> Result<Parsed> {
             {
                 let c = Kind::from(count)?;
                 let i = Kind::from(index)?;
-                if !matches!(c, Kind::U8 | Kind::U32) || !matches!(i, Kind::U32 | Kind::I32) {
+                if !matches!(c, Kind::U8 | Kind::U32 | Kind::I32)
+                    || !matches!(i, Kind::U32 | Kind::I32)
+                {
                     return Err("lista de faces PLY inválida".into());
                 }
                 face_layout = Some((c, i));
@@ -274,4 +276,43 @@ pub fn encode_obj(mesh: &TriangleMesh) -> Result<Vec<u8>> {
         }
     }
     Ok(s.into_bytes())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::parse_mesh;
+
+    #[test]
+    fn parses_binary_ply_with_signed_int_face_list_count() {
+        let header = concat!(
+            "ply\n",
+            "format binary_little_endian 1.0\n",
+            "element vertex 3\n",
+            "property float x\n",
+            "property float y\n",
+            "property float z\n",
+            "element face 1\n",
+            "property list int int vertex_indices\n",
+            "end_header\n",
+        );
+        let mut bytes = header.as_bytes().to_vec();
+
+        for vertex in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for coordinate in vertex {
+                bytes.extend_from_slice(&coordinate.to_le_bytes());
+            }
+        }
+
+        // O contador da lista e os índices são int32, como no PLY do COLMAP.
+        bytes.extend_from_slice(&3_i32.to_le_bytes());
+        bytes.extend_from_slice(&0_i32.to_le_bytes());
+        bytes.extend_from_slice(&1_i32.to_le_bytes());
+        bytes.extend_from_slice(&2_i32.to_le_bytes());
+
+        let mesh = parse_mesh(&bytes).expect("PLY binary int/int deve ser aceito");
+        assert_eq!(mesh.positions().len(), 3);
+        assert_eq!(mesh.triangles().len(), 1);
+        assert_eq!(mesh.triangles()[0], [0, 1, 2]);
+    }
 }
