@@ -54,7 +54,7 @@ a sessão usa caminhos absolutos e não é autocontida. Conclua/descarte ediçã
 pendente antes de salvar/substituir/sair. Escala declarada não garante metrologia.
 A opção Objeto sólido · CUDA gera exports/solid.obj somente quando a malha densa
 Poisson passa pela validação topológica. A etapa pode fechar ciclos pequenos de
-bordas (até 128 arestas); aberturas grandes, bordas não-manifold ou orientação
+bordas (até 256 arestas); aberturas grandes, bordas não-manifold ou orientação
 inconsistente impedem a exportação do sólido, mas preservam exports/mesh.obj.
 O fechamento é geométrico e não recupera superfícies ocultas pela captura.
 Não é CAD, não possui textura UV e não garante metrologia. Renderer tem profundidade
