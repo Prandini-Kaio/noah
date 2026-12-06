@@ -36,7 +36,7 @@ superficie-cpu.metadata.json. Não possui textura UV nem validação metrológic
 
 As malhas em ../alinhamento e ../inspection-box.obj continuam sendo exemplos
 sintéticos independentes. O modo denso exige COLMAP com CUDA/GPU. Após Poisson, o NOAH valida a topologia e
-fecha apenas ciclos simples pequenos (até 128 arestas). exports/solid.obj só é
+fecha apenas ciclos simples pequenos (até 256 arestas). exports/solid.obj só é
 gerado se a malha final estiver fechada e com orientação consistente; caso
 contrário, exports/mesh.obj permanece como superfície e o motivo fica em
 exports/mesh.metadata.json. Fechar bordas não reconstrói partes ocultas e não

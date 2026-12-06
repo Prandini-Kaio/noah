@@ -88,7 +88,7 @@ pub(crate) fn mesh(job: &mut Job, method: Method, sparse: &Path) -> Result<()> {
     });
     if method == Method::PoissonDense {
         let topology_before = noah_geometry::topology::inspect(&mesh);
-        match noah_geometry::topology::close_boundaries(&mesh, 128) {
+        match noah_geometry::topology::close_boundaries(&mesh, noah_geometry::topology::MAX_SOLID_BOUNDARY_LOOP_EDGES) {
             Ok(result) => {
                 let solid_obj = noah_storage::colmap_ply::encode_obj(&result.mesh)?;
                 noah_storage::obj::parse(&solid_obj)?;
@@ -98,6 +98,8 @@ pub(crate) fn mesh(job: &mut Job, method: Method, sparse: &Path) -> Result<()> {
                     "generated": true,
                     "watertight": result.report.watertight,
                     "boundary_edges_before": topology_before.boundary_edges,
+                    "boundary_loops_before": topology_before.boundary_loops,
+                    "max_loop_edges": noah_geometry::topology::MAX_SOLID_BOUNDARY_LOOP_EDGES,
                     "filled_loops": result.filled_loops,
                     "filled_edges": result.filled_edges,
                     "vertex_count": result.mesh.positions().len(),
@@ -112,6 +114,9 @@ pub(crate) fn mesh(job: &mut Job, method: Method, sparse: &Path) -> Result<()> {
                     "watertight": false,
                     "filled_loops": 0,
                     "filled_edges": 0,
+                    "boundary_edges_before": topology_before.boundary_edges,
+                    "boundary_loops_before": topology_before.boundary_loops,
+                    "max_loop_edges": noah_geometry::topology::MAX_SOLID_BOUNDARY_LOOP_EDGES,
                     "reason": reason
                 });
             }
