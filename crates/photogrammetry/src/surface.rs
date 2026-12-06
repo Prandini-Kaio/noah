@@ -71,7 +71,53 @@ pub(crate) fn mesh(job: &mut Job, method: Method, sparse: &Path) -> Result<()> {
     // Validate the exact format the desktop will import before declaring success.
     noah_storage::obj::parse(&obj)?;
     write_new(&root.join("exports/mesh.obj"), &obj)?;
-    let info = serde_json::json!({"schema_version":1,"source_run":job.manifest().run_id,"parent_run":job.manifest().parameters.get("parent_run"),"method":method.name(),"poisson_depth":if method==Method::PoissonDense{Some(6)}else{None},"poisson_trim":if method==Method::PoissonDense{Some(0)}else{None},"vertex_count":mesh.positions().len(),"face_count":mesh.triangles().len(),"unit":"unknown","frame":"arbitrary-right-handed-sfm","textured":false,"watertight_validated":false,"metrology_validated":false,"normalized_obj":"geometry_only; raw PLY attributes preserved"});
+
+    // A dense Poisson surface can be promoted to a solid only after topology checks.
+    // Small, simple boundary loops are capped conservatively; large/open or
+    // non-manifold surfaces remain available as mesh.obj but are not mislabeled solid.
+    let mut solidification = serde_json::json!({
+        "generated": false,
+        "watertight": false,
+        "filled_loops": 0,
+        "filled_edges": 0,
+        "reason": if method == Method::DelaunaySparse {
+            "superfície esparsa não é promovida automaticamente a sólido"
+        } else {
+            "fechamento não executado"
+        }
+    });
+    if method == Method::PoissonDense {
+        let topology_before = noah_geometry::topology::inspect(&mesh);
+        match noah_geometry::topology::close_boundaries(&mesh, 128) {
+            Ok(result) => {
+                let solid_obj = noah_storage::colmap_ply::encode_obj(&result.mesh)?;
+                noah_storage::obj::parse(&solid_obj)?;
+                write_new(&root.join("exports/solid.obj"), &solid_obj)?;
+                job.artifact("exports/solid.obj", "watertight_solid_obj")?;
+                solidification = serde_json::json!({
+                    "generated": true,
+                    "watertight": result.report.watertight,
+                    "boundary_edges_before": topology_before.boundary_edges,
+                    "filled_loops": result.filled_loops,
+                    "filled_edges": result.filled_edges,
+                    "vertex_count": result.mesh.positions().len(),
+                    "face_count": result.mesh.triangles().len(),
+                    "method": "small_boundary_loop_fan_cap",
+                    "reason": null
+                });
+            }
+            Err(reason) => {
+                solidification = serde_json::json!({
+                    "generated": false,
+                    "watertight": false,
+                    "filled_loops": 0,
+                    "filled_edges": 0,
+                    "reason": reason
+                });
+            }
+        }
+    }
+    let info = serde_json::json!({"schema_version":1,"source_run":job.manifest().run_id,"parent_run":job.manifest().parameters.get("parent_run"),"method":method.name(),"poisson_depth":if method==Method::PoissonDense{Some(6)}else{None},"poisson_trim":if method==Method::PoissonDense{Some(0)}else{None},"vertex_count":mesh.positions().len(),"face_count":mesh.triangles().len(),"unit":"unknown","frame":"arbitrary-right-handed-sfm","textured":false,"watertight_validated":solidification["watertight"],"solidification":solidification,"metrology_validated":false,"normalized_obj":"geometry_only; raw PLY attributes preserved"});
     write_new(
         &root.join("exports/mesh.metadata.json"),
         &serde_json::to_vec_pretty(&info)?,

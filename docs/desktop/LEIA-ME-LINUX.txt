@@ -52,7 +52,12 @@ em examples/inspection-box.obj; alinhamento em examples/alinhamento.
 Salvar exige arquivo novo; sessão 8 lê 1–7; relatório 4. Não mova fontes/revisões:
 a sessão usa caminhos absolutos e não é autocontida. Conclua/descarte edição
 pendente antes de salvar/substituir/sair. Escala declarada não garante metrologia.
-Sem textura UV, CAD ou validação dense GPU completa. Renderer tem profundidade
+A opção Objeto sólido · CUDA gera exports/solid.obj somente quando a malha densa
+Poisson passa pela validação topológica. A etapa pode fechar ciclos pequenos de
+bordas (até 128 arestas); aberturas grandes, bordas não-manifold ou orientação
+inconsistente impedem a exportação do sólido, mas preservam exports/mesh.obj.
+O fechamento é geométrico e não recupera superfícies ocultas pela captura.
+Não é CAD, não possui textura UV e não garante metrologia. Renderer tem profundidade
 aproximada e amostragem; não promete geometria oculta ou precisão industrial.
 
 Guia atual: UX-GUIA.md. Preparação/limpeza: PREPARO-LIMPEZA.md.

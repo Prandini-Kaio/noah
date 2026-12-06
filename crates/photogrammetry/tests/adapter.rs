@@ -77,7 +77,10 @@ if a[0]=='model_converter' and a[a.index('--output_type')+1]=='TXT':
  (p/'images.txt').write_text({IMAGES:?})
  (p/'points3D.txt').write_text({POINTS:?} if mode!='bad' else 'invalid')
 if a[0] in ['delaunay_mesher','poisson_mesher']:
- if mode!='no_mesh':option('--output_path').write_text('ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 '+('99' if mode=='bad_mesh' else '2')+'\n')
+ if mode!='no_mesh':
+  mesh='ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nelement face 4\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n3 0 2 1\n3 0 1 3\n3 1 2 3\n3 2 0 3\n'
+  if mode=='bad_mesh':mesh=mesh.replace('3 0 2 1','3 0 1 99')
+  option('--output_path').write_text(mesh)
 if a[0]=='stereo_fusion':
  header='ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float nx\nproperty float ny\nproperty float nz\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n'
  option('--output_path').write_bytes(header.encode()+struct.pack('<6f3B',1,2,3,0,0,1,255,0,0))
@@ -140,7 +143,7 @@ fn surfaces_and_derivations_use_registered_data_and_preserve_parent() {
         let info: serde_json::Value =
             serde_json::from_slice(&fs::read(root.join("exports/mesh.metadata.json")).unwrap())
                 .unwrap();
-        assert_eq!(info["face_count"], 1);
+        assert_eq!(info["face_count"], 4);
         assert_eq!(info["textured"], false);
         assert!(
             inspect(&root)
@@ -149,6 +152,16 @@ fn surfaces_and_derivations_use_registered_data_and_preserve_parent() {
                 .iter()
                 .any(|a| a.path == "exports/mesh.obj")
         );
+        if dense {
+            assert!(root.join("exports/solid.obj").is_file());
+            assert!(inspect(&root).unwrap().artifacts.iter().any(|a| {
+                a.path == "exports/solid.obj" && a.kind == "watertight_solid_obj"
+            }));
+            let solid = noah_storage::obj::parse(&fs::read(root.join("exports/solid.obj")).unwrap()).unwrap();
+            assert_eq!(solid.triangles().len(), 4);
+        } else {
+            assert!(!root.join("exports/solid.obj").exists());
+        }
         if dense {
             let cloud =
                 noah_storage::ply::parse(&fs::read(root.join("exports/dense-view.ply")).unwrap())
