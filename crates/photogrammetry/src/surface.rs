@@ -87,6 +87,7 @@ pub(crate) fn mesh(job: &mut Job, method: Method, sparse: &Path) -> Result<()> {
         }
     });
     if method == Method::PoissonDense {
+        let topology_before = noah_geometry::topology::inspect(&mesh);
         match noah_geometry::topology::close_boundaries(&mesh, 128) {
             Ok(result) => {
                 let solid_obj = noah_storage::colmap_ply::encode_obj(&result.mesh)?;
@@ -96,7 +97,7 @@ pub(crate) fn mesh(job: &mut Job, method: Method, sparse: &Path) -> Result<()> {
                 solidification = serde_json::json!({
                     "generated": true,
                     "watertight": result.report.watertight,
-                    "boundary_edges_before": result.filled_edges,
+                    "boundary_edges_before": topology_before.boundary_edges,
                     "filled_loops": result.filled_loops,
                     "filled_edges": result.filled_edges,
                     "vertex_count": result.mesh.positions().len(),
