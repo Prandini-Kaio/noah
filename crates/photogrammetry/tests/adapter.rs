@@ -64,7 +64,7 @@ import pathlib,sys,struct
 mode={mode:?}
 a=sys.argv[1:]
 if a in (['--help'],['--version']):
- print('COLMAP 3.11.1 test-double');sys.exit()
+ print('COLMAP 3.11.1 test-double'+(' with CUDA' if mode=='dense' else ''));sys.exit()
 def option(n):return pathlib.Path(a[a.index(n)+1])
 if a[0]=='mapper' and mode!='missing':
  (option('--output_path')/'0').mkdir()
