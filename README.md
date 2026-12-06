@@ -195,7 +195,7 @@ preserva as fontes antigas como nuvens; relatório JSON passa a versão 4.
 
 ## Reconstrução com COLMAP
 
-Instale COLMAP **3.11.x** separadamente, pelas
+Instale COLMAP **3.11.x ou 4.3.x** separadamente, pelas
 [instruções oficiais](https://colmap.github.io/install.html), e informe o caminho
 do executável local confiável:
 

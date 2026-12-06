@@ -73,6 +73,7 @@ pub fn refine(parent: &Path, config: Config) -> Result<()> {
     if paths.len() > 500 {
         return Err("pai + novas fotos excedem 500 imagens".into());
     }
+    let options = crate::ColmapOptions::default();
     let params = BTreeMap::from([
         ("mode".into(), "refinement_full_reprocess".into()),
         ("dense".into(), config.dense.to_string()),
@@ -82,9 +83,10 @@ pub fn refine(parent: &Path, config: Config) -> Result<()> {
         ("parent_manifest_sha256".into(), parent_hash.clone()),
         ("new_unique_images".into(), added.to_string()),
         ("duplicate_images_ignored".into(), duplicates.to_string()),
-        ("threads".into(), "2".into()),
-        ("feature_gpu".into(), "false".into()),
-        ("matching_gpu".into(), "false".into()),
+        ("gpu_mode".into(), format!("{:?}", options.gpu).to_ascii_lowercase()),
+        ("feature_extraction_threads".into(), options.feature_extraction_threads.to_string()),
+        ("feature_matching_threads".into(), options.feature_matching_threads.to_string()),
+        ("max_num_features".into(), options.max_num_features.map_or_else(|| "default".into(), |n| n.to_string())),
     ]);
     let mut job = Job::create_from_paths(
         &config.output,
@@ -131,7 +133,7 @@ pub fn refine(parent: &Path, config: Config) -> Result<()> {
             &serde_json::to_vec_pretty(&info)?,
         )?;
         job.artifact("refinement.json", "capture_revision_provenance")?;
-        execute(&mut job, config.dense, config.mesh, crate::ColmapOptions::default())
+        execute(&mut job, config.dense, config.mesh, options)
     })();
     if let Err(e) = result {
         job.fail(&e.to_string())?;
