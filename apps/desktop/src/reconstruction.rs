@@ -222,6 +222,6 @@ fn mode_name(mode: (bool, bool)) -> &'static str {
         (false, false) => "Nuvem esparsa · CPU",
         (false, true) => "Superfície rápida · CPU",
         (true, false) => "Nuvem densa · CUDA",
-        (true, true) => "Superfície da nuvem densa · CUDA",
+        (true, true) => "Objeto sólido · CUDA",
     }
 }
