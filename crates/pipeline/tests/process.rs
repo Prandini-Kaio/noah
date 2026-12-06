@@ -134,3 +134,18 @@ fn images_are_snapshots_and_existing_run_is_not_reused() {
         .is_err()
     );
 }
+
+#[test]
+fn segmentation_fault_is_reported_as_signal_not_shell_exit_code() {
+    let t = Temp::new();
+    let mut job = t.job(
+        "import os,signal\nos.kill(os.getpid(), signal.SIGSEGV)\n",
+        Duration::from_secs(3),
+    );
+    assert!(job.step("segfault", vec![]).is_err());
+    let manifest = inspect(job.root()).unwrap();
+    let step = &manifest.steps[0];
+    assert_eq!(step.exit_code, None);
+    assert_eq!(step.exit_signal, Some(11));
+    assert!(step.diagnostic.as_deref().unwrap_or_default().contains("SIGSEGV"));
+}

@@ -119,3 +119,22 @@ fn zero_exit_without_valid_outputs_is_failure() {
         assert!(m.diagnostic.is_some());
     }
 }
+
+#[test]
+fn colmap_resource_options_are_recorded_in_run_manifest() {
+    let t = Temp::new();
+    let config = setup(&t, "sparse");
+    let out = config.output.clone();
+    noah_photogrammetry::reconstruct_with_options(
+        config,
+        noah_photogrammetry::ColmapOptions {
+            feature_extraction_threads: 3,
+            feature_matching_threads: 1,
+            max_num_features: Some(8192),
+        },
+    ).unwrap();
+    let manifest = inspect(&out).unwrap();
+    assert_eq!(manifest.parameters.get("feature_extraction_threads").map(String::as_str), Some("3"));
+    assert_eq!(manifest.parameters.get("feature_matching_threads").map(String::as_str), Some("1"));
+    assert_eq!(manifest.parameters.get("max_num_features").map(String::as_str), Some("8192"));
+}

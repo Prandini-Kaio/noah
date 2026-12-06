@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -55,6 +55,10 @@ pub struct Step {
     pub started_ms: u128,
     pub finished_ms: Option<u128>,
     pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub exit_signal: Option<i32>,
+    #[serde(default)]
+    pub stderr_tail: String,
     pub status: Status,
     pub diagnostic: Option<String>,
     pub stdout: String,
@@ -244,6 +248,8 @@ impl Job {
             started_ms: now(),
             finished_ms: None,
             exit_code: None,
+            exit_signal: None,
+            stderr_tail: String::new(),
             status: Status::Running,
             diagnostic: None,
             stdout: stdout.clone(),
@@ -263,7 +269,7 @@ impl Job {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        let outcome = (|| -> Result<(Option<i32>, Status, Option<String>)> {
+        let outcome = (|| -> Result<(Option<i32>, Option<i32>, Status, Option<String>)> {
             let mut child = ManagedChild(command.spawn()?);
             let start = Instant::now();
             loop {
@@ -273,14 +279,16 @@ impl Job {
                 let cancelled = self.root.join("CANCEL").exists();
                 if too_large {
                     return Ok((
-                        status.and_then(|s| s.code()),
+                        status.as_ref().and_then(|s| s.code()),
+                        status.as_ref().and_then(exit_signal),
                         Status::Failed,
                         Some("limite de log excedido".into()),
                     ));
                 }
                 if cancelled {
                     return Ok((
-                        status.and_then(|s| s.code()),
+                        status.as_ref().and_then(|s| s.code()),
+                        status.as_ref().and_then(exit_signal),
                         Status::Cancelled,
                         Some("cancelamento solicitado".into()),
                     ));
@@ -288,16 +296,22 @@ impl Job {
                 if let Some(status) = status {
                     return Ok((
                         status.code(),
+                        exit_signal(&status),
                         if status.success() {
                             Status::Succeeded
                         } else {
                             Status::Failed
                         },
-                        (!status.success()).then(|| format!("processo falhou: {status}")),
+                        (!status.success()).then(|| match exit_signal(&status) {
+                            Some(11) => "processo terminou por SIGSEGV (falha de segmentação)".into(),
+                            Some(signal) => format!("processo terminou pelo sinal {signal}"),
+                            None => format!("processo falhou: {status}"),
+                        }),
                     ));
                 }
                 if start.elapsed() >= self.timeout {
                     return Ok((
+                        None,
                         None,
                         Status::Failed,
                         Some("timeout da etapa excedido".into()),
@@ -306,12 +320,15 @@ impl Job {
                 thread::sleep(Duration::from_millis(25));
             }
         })();
-        let (code, status, diagnostic) = match outcome {
+        let (code, signal, status, diagnostic) = match outcome {
             Ok(v) => v,
-            Err(e) => (None, Status::Failed, Some(e.to_string())),
+            Err(e) => (None, None, Status::Failed, Some(e.to_string())),
         };
+        let stderr_tail = log_tail(&self.root.join(&stderr), 16 * 1024)?;
         let step = &mut self.manifest.steps[index];
         step.exit_code = code;
+        step.exit_signal = signal;
+        step.stderr_tail = stderr_tail;
         step.status = status.clone();
         step.finished_ms = Some(now());
         step.diagnostic = diagnostic.clone();
@@ -380,6 +397,26 @@ impl Job {
         fs::rename(&temp, target)?;
         Ok(())
     }
+}
+fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}
+fn log_tail(path: &Path, limit: usize) -> Result<String> {
+    let mut file = File::open(path)?;
+    let start = file.metadata()?.len().saturating_sub(limit as u64);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(limit as u64).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 struct ManagedChild(Child);
 impl Drop for ManagedChild {

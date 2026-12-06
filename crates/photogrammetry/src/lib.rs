@@ -15,6 +15,30 @@ pub struct Config {
     pub dense: bool,
     pub timeout: Duration,
 }
+
+/// Parâmetros explícitos do COLMAP; matching conservador por padrão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColmapOptions {
+    pub feature_extraction_threads: u32,
+    pub feature_matching_threads: u32,
+    pub max_num_features: Option<u32>,
+}
+impl Default for ColmapOptions {
+    fn default() -> Self {
+        Self { feature_extraction_threads: 2, feature_matching_threads: 1, max_num_features: None }
+    }
+}
+impl ColmapOptions {
+    fn validate(self) -> Result<Self> {
+        if !(1..=64).contains(&self.feature_extraction_threads)
+            || !(1..=64).contains(&self.feature_matching_threads)
+            || self.max_num_features.is_some_and(|n| !(100..=100_000).contains(&n))
+        {
+            return Err("threads devem estar entre 1 e 64; max_num_features entre 100 e 100000".into());
+        }
+        Ok(self)
+    }
+}
 fn path(path: PathBuf) -> Result<String> {
     Ok(path.to_str().ok_or("caminho não é UTF-8")?.into())
 }
@@ -23,6 +47,12 @@ fn args(values: &[&str]) -> Vec<String> {
 }
 /// Run independente do schema E1; saída permanece no referencial arbitrário SfM.
 pub fn reconstruct(config: Config) -> Result<()> {
+    reconstruct_with_options(config, ColmapOptions::default())
+}
+
+/// Reconstrói com limites de recursos configuráveis e registrados no run.
+pub fn reconstruct_with_options(config: Config, options: ColmapOptions) -> Result<()> {
+    let options = options.validate()?;
     let parameters = BTreeMap::from([
         (
             "mode".into(),
@@ -30,7 +60,9 @@ pub fn reconstruct(config: Config) -> Result<()> {
         ),
         ("feature_gpu".into(), "false".into()),
         ("matching_gpu".into(), "false".into()),
-        ("threads".into(), "2".into()),
+        ("feature_extraction_threads".into(), options.feature_extraction_threads.to_string()),
+        ("feature_matching_threads".into(), options.feature_matching_threads.to_string()),
+        ("max_num_features".into(), options.max_num_features.map_or_else(|| "colmap_default".into(), |n| n.to_string())),
         ("max_image_size".into(), "1600".into()),
     ]);
     let mut job = Job::create(
@@ -40,14 +72,14 @@ pub fn reconstruct(config: Config) -> Result<()> {
         parameters,
         config.timeout,
     )?;
-    let result = execute(&mut job, config.dense);
+    let result = execute(&mut job, config.dense, options);
     if let Err(error) = result {
         job.fail(&error.to_string())?;
         return Err(format!("{error}; run preservado em {}", job.root().display()).into());
     }
     Ok(())
 }
-fn execute(job: &mut Job, dense: bool) -> Result<()> {
+fn execute(job: &mut Job, dense: bool, options: ColmapOptions) -> Result<()> {
     job.step("version", args(&["--help"]))?;
     let version = String::from_utf8(read_bounded(
         &job.root().join("logs/00-version.stdout.log"),
@@ -62,36 +94,23 @@ fn execute(job: &mut Job, dense: bool) -> Result<()> {
     let images = path(root.join("images"))?;
     let database = path(root.join("database.db"))?;
     fs::create_dir(root.join("sparse"))?;
-    job.step(
-        "features",
-        args(&[
-            "feature_extractor",
-            "--database_path",
-            &database,
-            "--image_path",
-            &images,
-            "--ImageReader.camera_model",
-            "SIMPLE_RADIAL",
-            "--SiftExtraction.use_gpu",
-            "0",
-            "--SiftExtraction.num_threads",
-            "2",
-            "--SiftExtraction.max_image_size",
-            "1600",
-        ]),
-    )?;
-    job.step(
-        "matching",
-        args(&[
-            "exhaustive_matcher",
-            "--database_path",
-            &database,
-            "--SiftMatching.use_gpu",
-            "0",
-            "--SiftMatching.num_threads",
-            "2",
-        ]),
-    )?;
+    let mut feature_args = args(&[
+        "feature_extractor", "--database_path", &database, "--image_path", &images,
+        "--ImageReader.camera_model", "SIMPLE_RADIAL", "--SiftExtraction.use_gpu", "0",
+        "--SiftExtraction.num_threads",
+    ]);
+    feature_args.push(options.feature_extraction_threads.to_string());
+    feature_args.extend(args(&["--SiftExtraction.max_image_size", "1600"]));
+    if let Some(limit) = options.max_num_features {
+        feature_args.extend(args(&["--SiftExtraction.max_num_features", &limit.to_string()]));
+    }
+    job.step("features", feature_args)?;
+    let mut matching_args = args(&[
+        "exhaustive_matcher", "--database_path", &database,
+        "--SiftMatching.use_gpu", "0", "--SiftMatching.num_threads",
+    ]);
+    matching_args.push(options.feature_matching_threads.to_string());
+    job.step("matching", matching_args)?;
     job.step(
         "mapping",
         args(&[
