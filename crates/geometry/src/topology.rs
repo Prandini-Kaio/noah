@@ -1,6 +1,9 @@
-//! Topological inspection and conservative capping of small, simple boundary loops.
+//! Topological inspection and conservative capping of simple boundary loops.
 use crate::TriangleMesh;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Upper bound for automatically capped Poisson boundary loops.
+pub const MAX_SOLID_BOUNDARY_LOOP_EDGES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopologyReport {
@@ -176,7 +179,7 @@ mod tests {
         let report = inspect(&mesh);
         assert!(report.watertight);
         assert_eq!(report.boundary_edges, 0);
-        let result = close_boundaries(&mesh, 128).unwrap();
+        let result = close_boundaries(&mesh, MAX_SOLID_BOUNDARY_LOOP_EDGES).unwrap();
         assert_eq!(result.filled_loops, 0);
         assert_eq!(result.mesh, mesh);
     }
@@ -193,6 +196,35 @@ mod tests {
         assert_eq!(result.filled_loops, 1);
         assert_eq!(result.filled_edges, 3);
         assert_eq!(result.mesh.triangles().len(), 4);
+    }
+
+    #[test]
+    fn caps_a_single_174_edge_boundary_loop() {
+        const EDGE_COUNT: usize = 174;
+        let mut positions = Vec::with_capacity(EDGE_COUNT + 1);
+        for i in 0..EDGE_COUNT {
+            let angle = std::f64::consts::TAU * i as f64 / EDGE_COUNT as f64;
+            positions.push([angle.cos(), angle.sin(), 0.0]);
+        }
+        let apex = EDGE_COUNT as u32;
+        positions.push([0.0, 0.0, 1.0]);
+
+        let mut faces = Vec::with_capacity(EDGE_COUNT);
+        for i in 0..EDGE_COUNT {
+            let next = ((i + 1) % EDGE_COUNT) as u32;
+            faces.push([i as u32, next, apex]);
+        }
+
+        let mesh = TriangleMesh::new(positions, faces).unwrap();
+        let before = inspect(&mesh);
+        assert_eq!(before.boundary_edges, EDGE_COUNT);
+        assert_eq!(before.boundary_loops, 1);
+
+        let result = close_boundaries(&mesh, MAX_SOLID_BOUNDARY_LOOP_EDGES).unwrap();
+        assert!(result.report.watertight);
+        assert_eq!(result.filled_loops, 1);
+        assert_eq!(result.filled_edges, EDGE_COUNT);
+        assert_eq!(result.mesh.triangles().len(), EDGE_COUNT * 2);
     }
 
     #[test]
