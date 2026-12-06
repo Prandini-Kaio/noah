@@ -63,7 +63,7 @@ fn setup(t: &Temp, mode: &str) -> Config {
 import pathlib,sys,struct
 mode={mode:?}
 a=sys.argv[1:]
-if a==['--help']:
+if a in (['--help'],['--version']):
  print('COLMAP 3.11.1 test-double');sys.exit()
 def option(n):return pathlib.Path(a[a.index(n)+1])
 if a[0]=='mapper' and mode!='missing':

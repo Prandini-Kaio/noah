@@ -260,7 +260,7 @@ fn execute(job: &mut Job, dense: bool, mesh: bool, options: ColmapOptions) -> Re
 }
 
 pub(crate) fn verify_engine(job: &mut Job) -> Result<EngineInfo> {
-    job.step("version", args(&["--help"]))?;
+    job.step("version", args(&["--version"]))?;
     let version = String::from_utf8(read_bounded(&job.root().join("logs/00-version.stdout.log"), 8 * 1024 * 1024)?)?;
     let banner = version.lines().find(|line| line.contains("COLMAP "))
         .ok_or("não foi possível identificar a versão do COLMAP; verifique logs da versão")?;
