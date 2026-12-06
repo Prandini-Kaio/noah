@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod colmap_ply;
 pub mod obj;
 pub mod ply;
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
@@ -35,6 +36,10 @@ fn id(text: &str) -> Result<u128> {
         return fail("ID inválido");
     }
     Ok(u128::from_str_radix(text, 16)?)
+}
+/// SHA-256 of in-memory content, for verified derived inputs.
+pub fn content_sha256(bytes: &[u8]) -> String {
+    digest(bytes)
 }
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -432,3 +437,5 @@ fn decode_cloud(bytes: &[u8]) -> Result<PointCloud> {
     }
     Ok(PointCloud::new(points, colors)?)
 }
+
+pub mod cloud_revision;
