@@ -24,17 +24,23 @@ impl Desktop {
             let path = self
                 .selected_run()
                 .ok_or("selecione uma reconstrução ou revisão de nuvem na estrutura")?;
-            let (source, revision) = if path.join("cloud-revision.json").is_file() {
-                let (s, _) = noah_storage::cloud_revision::run_selection(&path)?;
-                (s.path, Some(path))
+            let (source, revision, dense) = if path.join("cloud-revision.json").is_file() {
+                let (meta, _) = noah_storage::cloud_revision::load(&path)?;
+                if meta.oriented_sha256.is_some() {
+                    let (s, _) = noah_storage::cloud_revision::dense_selection(&path)?;
+                    (s.path, Some(path), true)
+                } else {
+                    let (s, _) = noah_storage::cloud_revision::run_selection(&path)?;
+                    (s.path, Some(path), false)
+                }
             } else {
-                (path, None)
+                (path, None, false)
             };
             self.reconstruction.refine_parent = None;
             self.reconstruction.source_run = Some(source);
             self.reconstruction.clean_revision = revision;
             self.reconstruction.mesh = true;
-            self.reconstruction.dense = false;
+            self.reconstruction.dense = dense;
             self.reconstruction.name = self.reconstruction.available_name("malha");
             Ok(())
         })();
