@@ -57,7 +57,7 @@ impl Desktop {
         if self.solidify_worker.is_some() {
             return;
         }
-        let result = (|| -> noah_pipeline::Result<(PathBuf, PathBuf)> {
+        let result = (|| -> noah_pipeline::Result<(PathBuf, PathBuf, String)> {
             let item = self.scene.items.iter()
                 .find(|i| Some(&i.id) == self.scene.selected.as_ref())
                 .ok_or("selecione uma malha")?;
@@ -65,9 +65,15 @@ impl Desktop {
                 return Err("solidificação independente atua sobre malhas triangulares".into());
             }
             let source = self.scene.sources.get(item.source).ok_or("fonte da malha ausente")?;
-            let input = match &source.kind {
-                noah_workspace::SourceKind::RunSurface => source.path.join("exports/mesh.obj"),
-                noah_workspace::SourceKind::Obj => source.path.clone(),
+            let (input, expected_hash) = match &source.kind {
+                noah_workspace::SourceKind::RunSurface => {
+                    let manifest = noah_pipeline::inspect(&source.path)?;
+                    let artifact = manifest.artifacts.iter()
+                        .find(|a| a.path == "exports/mesh.obj" && a.kind == "surface_mesh_obj")
+                        .ok_or("run sem OBJ de superfície registrado")?;
+                    (source.path.join("exports/mesh.obj"), artifact.sha256.clone())
+                }
+                noah_workspace::SourceKind::Obj => (source.path.clone(), source.sha256.clone()),
                 _ => return Err("a fonte selecionada não é uma malha OBJ independente ou de run".into()),
             };
             if !input.is_file() {
@@ -75,17 +81,20 @@ impl Desktop {
             }
             let parent = self.preferences.directory(Purpose::CleaningOutput);
             let output = parent.join(jobs::available_name(&parent, "solidificacao"));
-            Ok((input, output))
+            Ok((input, output, expected_hash))
         })();
         match result {
             Err(error) => {
                 self.message = error.to_string();
                 self.error = true;
             }
-            Ok((input, output)) => {
+            Ok((input, output, expected_hash)) => {
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
                     let result = (|| -> noah_pipeline::Result<PathBuf> {
+                        if noah_pipeline::hash_file(&input, noah_storage::MAX_PLY_BYTES)?.0 != expected_hash {
+                            return Err("malha de origem foi alterada desde que foi aberta".into());
+                        }
                         if let Some(parent) = output.parent() {
                             std::fs::create_dir_all(parent)?;
                         }
