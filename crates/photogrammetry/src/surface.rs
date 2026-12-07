@@ -453,3 +453,29 @@ fn derive(config: Config, revision: Option<&Path>) -> Result<()> {
     }
     Ok(())
 }
+
+
+#[cfg(test)]
+mod solidification_tests {
+    use super::*;
+
+    #[test]
+    fn solidify_obj_creates_a_separate_watertight_result() {
+        let root = std::env::temp_dir().join(format!("noah-solid-{:032x}", noah_storage::new_id()));
+        fs::create_dir(&root).unwrap();
+        let input = root.join("surface.obj");
+        let output = root.join("derived-solid");
+        let source = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        fs::write(&input, source).unwrap();
+
+        solidify_obj(&input, &output).unwrap();
+
+        assert_eq!(fs::read(&input).unwrap(), source);
+        assert!(output.join("solid.metadata.json").is_file());
+        let bytes = fs::read(output.join("solid.obj")).unwrap();
+        let solid = noah_storage::obj::parse(&bytes).unwrap();
+        assert!(noah_geometry::topology::inspect(&solid).watertight);
+
+        fs::remove_dir_all(root).unwrap();
+    }
+}
