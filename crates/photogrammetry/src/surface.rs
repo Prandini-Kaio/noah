@@ -160,6 +160,97 @@ pub fn from_run(config: Config) -> Result<()> {
 pub fn from_clean_revision(config: Config, revision: &Path) -> Result<()> {
     derive(config, Some(revision))
 }
+/// Generate a Poisson surface from a cleaned dense revision, without requiring sparse IDs.
+pub fn from_clean_dense_revision(config: Config, revision_root: &Path) -> Result<()> {
+    if config.method != Method::PoissonDense {
+        return Err("revisão densa exige Poisson".into());
+    }
+    let parent = inspect(&config.source)?;
+    if parent.status != Status::Succeeded {
+        return Err("run denso de origem precisa estar concluído".into());
+    }
+    let dense_artifact = required(&parent, "exports/dense.ply")?;
+    if dense_artifact.kind != "dense_point_cloud_colmap" {
+        return Err("artefato denso sem normais COLMAP registradas".into());
+    }
+    let (source, indices) = noah_storage::cloud_revision::dense_selection(revision_root)?;
+    if source.kind != "dense_run"
+        || fs::canonicalize(&source.path)? != fs::canonicalize(&config.source)?
+        || source.sha256 != dense_artifact.sha256
+        || source.item_id != format!("run:{}:dense", parent.run_id)
+    {
+        return Err("revisão densa não pertence ao PLY deste run".into());
+    }
+    let original = read_bounded(
+        &controlled(&config.source, "exports/dense.ply")?,
+        noah_storage::MAX_PLY_BYTES,
+    )?;
+    if hash_file(&config.source.join("exports/dense.ply"), noah_storage::MAX_PLY_BYTES)?.0
+        != dense_artifact.sha256
+    {
+        return Err("PLY denso original foi alterado".into());
+    }
+    let expected = noah_storage::colmap_ply::filter_oriented_cloud(&original, &indices)?;
+    let cleaned = noah_storage::cloud_revision::load_oriented(revision_root)?
+        .ok_or("revisão não contém atributos orientados")?;
+    if expected != cleaned {
+        return Err("PLY orientado da revisão não corresponde aos índices rastreados".into());
+    }
+
+    let parameters = BTreeMap::from([
+        ("mode".into(), "poisson_from_clean_dense_revision".into()),
+        ("surface_method".into(), Method::PoissonDense.name().into()),
+        ("parent_run".into(), parent.run_id.clone()),
+        ("parent_dense_sha256".into(), dense_artifact.sha256.clone()),
+        ("clean_revision".into(), revision_root.display().to_string()),
+        ("threads".into(), "2".into()),
+    ]);
+    let mut job = Job::create(
+        &config.output,
+        &config.source.join("images"),
+        &config.engine,
+        parameters,
+        config.timeout,
+    )?;
+    let result = (|| -> Result<()> {
+        verify_engine(&mut job)?;
+        if job.manifest().inputs.len() != parent.inputs.len() {
+            return Err("quantidade de imagens do run pai mudou".into());
+        }
+        for input in &job.manifest().inputs {
+            let old = parent.inputs.iter().find(|old| {
+                Path::new(&old.snapshot).file_name().and_then(|s| s.to_str())
+                    == Some(input.original_name.as_str())
+            }).ok_or("snapshot de imagem não corresponde ao run pai")?;
+            if input.sha256 != old.sha256 {
+                return Err("imagem de origem alterada".into());
+            }
+        }
+        write_new(
+            &job.root().join("parent-run.json"),
+            &serde_json::to_vec_pretty(&parent)?,
+        )?;
+        job.artifact("parent-run.json", "parent_manifest_snapshot")?;
+        let revision_meta = read_bounded(
+            &revision_root.join("cloud-revision.json"),
+            16 * 1024 * 1024,
+        )?;
+        write_new(&job.root().join("cleaning.json"), &revision_meta)?;
+        job.artifact("cleaning.json", "dense_cloud_cleaning_revision")?;
+        fs::create_dir(job.root().join("exports"))?;
+        write_new(&job.root().join("exports/dense.ply"), &cleaned)?;
+        job.artifact("exports/dense.ply", "dense_point_cloud_colmap")?;
+        export_dense_preview(&mut job)?;
+        mesh(&mut job, Method::PoissonDense, Path::new(""))?;
+        job.succeed()
+    })();
+    if let Err(error) = result {
+        job.fail(&error.to_string())?;
+        return Err(format!("{error}; derivação preservada em {}", job.root().display()).into());
+    }
+    Ok(())
+}
+
 fn derive(config: Config, revision: Option<&Path>) -> Result<()> {
     let m = inspect(&config.source)?;
     if matches!(m.status, Status::Prepared | Status::Running) {
