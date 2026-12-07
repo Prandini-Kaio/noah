@@ -59,6 +59,7 @@ struct Desktop {
     confirm_close: bool,
     allow_close: bool,
     reconstruction: jobs::ReconstructionJob,
+    solidify_worker: Option<Receiver<noah_pipeline::Result<PathBuf>>>,
     show_reconstruction: bool,
     show_logs: bool,
     log_text: String,
@@ -158,6 +159,7 @@ impl Desktop {
             confirm_close: false,
             allow_close: false,
             reconstruction,
+            solidify_worker: None,
             show_reconstruction: false,
             show_logs: false,
             log_text: String::new(),
@@ -550,6 +552,29 @@ if ui.button("Abrir workspace").clicked(){self.choose(Purpose::OpenSession);}});
 }
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let solidification_poll = self.solidify_worker.as_ref().map(|rx| rx.try_recv());
+        match solidification_poll {
+            Some(Ok(Ok(output))) => {
+                self.solidify_worker = None;
+                self.message = format!("Sólido criado em {}. Abrindo resultado.", output.display());
+                self.error = false;
+                self.load_source(output.join("solid.obj"));
+            }
+            Some(Ok(Err(error))) => {
+                self.solidify_worker = None;
+                self.message = error.to_string();
+                self.error = true;
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                self.solidify_worker = None;
+                self.message = "Processo de solidificação interrompido.".into();
+                self.error = true;
+            }
+            Some(Err(mpsc::TryRecvError::Empty)) => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+            None => {}
+        }
         let palette = self.palette();
         theme::apply(ctx, self.scene.view.theme);
         if self.scene.view.reduced_motion && self.transition.is_some() {
