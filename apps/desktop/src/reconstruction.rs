@@ -229,9 +229,21 @@ if ui.button("Usar fotos adicionais do kit").clicked()&&let Some(path)=kit_path(
      else if let Some(source)=&self.reconstruction.source_run{ui.label(format!("Run de origem: {}",source.display()));if let Some(revision)=&self.reconstruction.clean_revision{ui.label(format!("Revisão limpa: {}",revision.display()));}ui.label("A nova superfície reutiliza câmeras e pontos. O run original é preservado.");}
      else{ui.horizontal(|ui|{if ui.button("Escolher fotografias…").clicked(){self.choose(Purpose::Images);}
 if ui.button("Usar fotos do kit").clicked()&&let Some(path)=kit_path("pipeline/fotos"){self.preferences.images=path.clone();self.reconstruction.images=path;self.reconstruction.name=self.reconstruction.available_name("reconstrucao-kit");self.save_preferences();self.notice(Ok(()),"12 fotos sintéticas do kit selecionadas. Você pode prepará-las antes de reconstruir.");}});ui.label(if self.reconstruction.images.as_os_str().is_empty(){"Nenhuma pasta de fotos selecionada".into()}else{self.reconstruction.images.display().to_string()});if ui.add_enabled(self.reconstruction.images.is_dir(),egui::Button::new("Preparar/selecionar imagens…")).clicked(){self.preparation.open=true;}}
-     ui.separator();ui.heading("Resultado desejado");let mut mode=(self.reconstruction.dense,self.reconstruction.mesh);egui::ComboBox::from_id_salt("pipeline_mode").selected_text(mode_name(mode)).width(480.).show_ui(ui,|ui|{for value in [(false,false),(false,true),(true,false),(true,true)]{ui.selectable_value(&mut mode,value,mode_name(value));}});self.reconstruction.dense=mode.0;self.reconstruction.mesh=mode.1;
-     ui.label(match mode{(false,false)=>"Produz pontos e câmeras; indicado para inspecionar e limpar a nuvem.",(false,true)=>"Produz uma superfície aproximada da nuvem esparsa, sem textura.",(true,false)=>"Produz nuvem densa com profundidade; requer COLMAP com CUDA/GPU NVIDIA.",_=>"Densifica com CUDA, gera superfície Poisson e tenta fechar aberturas pequenas para exportar um objeto sólido validado."});
-     if mode.0{ui.colored_label(p.warning,"O fluxo denso completo ainda não foi validado em GPU nesta prévia.");}
+     ui.separator();ui.heading("Resultado desejado");
+     if self.reconstruction.clean_revision.is_some() {
+      self.reconstruction.mesh=true;
+      if self.reconstruction.dense {
+       ui.label("Revisão densa selecionada: gerar nova superfície Poisson usando as normais preservadas. A nuvem original não será alterada.");
+      } else {
+       ui.label("Revisão esparsa selecionada: gerar nova superfície Delaunay CPU usando os pontos mantidos.");
+      }
+     } else {
+      let mut mode=(self.reconstruction.dense,self.reconstruction.mesh);
+      egui::ComboBox::from_id_salt("pipeline_mode").selected_text(mode_name(mode)).width(480.).show_ui(ui,|ui|{for value in [(false,false),(false,true),(true,false),(true,true)]{ui.selectable_value(&mut mode,value,mode_name(value));}});
+      self.reconstruction.dense=mode.0;self.reconstruction.mesh=mode.1;
+      ui.label(match mode{(false,false)=>"Produz pontos e câmeras; indicado para inspecionar e limpar a nuvem.",(false,true)=>"Produz uma superfície aproximada da nuvem esparsa, sem textura.",(true,false)=>"Produz nuvem densa com profundidade; requer COLMAP com CUDA/GPU NVIDIA.",_=>"Densifica com CUDA, gera superfície Poisson e tenta fechar aberturas pequenas para exportar um objeto sólido validado."});
+      if mode.0{ui.colored_label(p.warning,"O fluxo denso completo ainda não foi validado em GPU nesta prévia.");}
+     }
      ui.separator();ui.heading("Destino desta execução");ui.horizontal(|ui|{if ui.button("Pasta de resultados…").clicked(){self.choose(Purpose::Output);}ui.label(self.reconstruction.parent.display().to_string());});ui.horizontal(|ui|{ui.label("Nome novo");ui.text_edit_singleline(&mut self.reconstruction.name);});ui.label("Cada execução cria uma pasta nova. Nunca substitui resultados existentes.");
      ui.collapsing("Configuração avançada da pipeline",|ui|{ui.horizontal(|ui|{ui.label("Limite por etapa / segundos");ui.add(egui::DragValue::new(&mut self.reconstruction.timeout).range(1..=86400));});});
     });
