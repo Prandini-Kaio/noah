@@ -185,7 +185,9 @@ pub fn load(root: &Path) -> Result<(Revision, PointCloud)> {
         (Some(original_hash), Some(clean_hash)) => {
             let oriented_original = read(root, "oriented-original.ply", crate::MAX_PLY_BYTES)?;
             let oriented_clean = read(root, "oriented-cloud.ply", crate::MAX_PLY_BYTES)?;
-            if hash(&oriented_original) != *original_hash || hash(&oriented_clean) != *clean_hash {
+            if hash(&oriented_original) != original_hash.as_str()
+                || hash(&oriented_clean) != clean_hash.as_str()
+            {
                 return Err("atributos orientados da revisão foram adulterados".into());
             }
             if crate::colmap_ply::parse_oriented_cloud(&oriented_original)? != original
