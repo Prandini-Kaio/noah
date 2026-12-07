@@ -149,25 +149,26 @@ impl ReconstructionJob {
             let result = if let Some(parent) = refinement {
                 noah_photogrammetry::refinement::refine(&parent, config)
             } else if let Some(source) = source {
-                let config = noah_photogrammetry::surface::Config {
+                let dense = config.dense;
+                let surface_config = noah_photogrammetry::surface::Config {
                     source,
                     engine: config.engine,
                     output: config.output,
                     timeout: config.timeout,
-                    method: if config.dense {
+                    method: if dense {
                         noah_photogrammetry::surface::Method::PoissonDense
                     } else {
                         noah_photogrammetry::surface::Method::DelaunaySparse
                     },
                 };
                 if let Some(path) = clean {
-                    if config.dense {
-                        noah_photogrammetry::surface::from_clean_dense_revision(config, &path)
+                    if dense {
+                        noah_photogrammetry::surface::from_clean_dense_revision(surface_config, &path)
                     } else {
-                        noah_photogrammetry::surface::from_clean_revision(config, &path)
+                        noah_photogrammetry::surface::from_clean_revision(surface_config, &path)
                     }
                 } else {
-                    noah_photogrammetry::surface::from_run(config)
+                    noah_photogrammetry::surface::from_run(surface_config)
                 }
             } else {
                 noah_photogrammetry::reconstruct(config)
