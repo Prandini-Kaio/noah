@@ -53,6 +53,54 @@ impl Desktop {
             "Origem selecionada. Configure a nova superfície no passo 1.",
         );
     }
+    pub(super) fn start_solidification(&mut self) {
+        if self.solidify_worker.is_some() {
+            return;
+        }
+        let result = (|| -> noah_pipeline::Result<(PathBuf, PathBuf)> {
+            let item = self.scene.items.iter()
+                .find(|i| Some(&i.id) == self.scene.selected.as_ref())
+                .ok_or("selecione uma malha")?;
+            if !matches!(item.geometry.as_ref(), Geometry::Mesh(_)) {
+                return Err("solidificação independente atua sobre malhas triangulares".into());
+            }
+            let source = self.scene.sources.get(item.source).ok_or("fonte da malha ausente")?;
+            let input = match source.kind {
+                noah_workspace::SourceKind::RunSurface => source.path.join("exports/mesh.obj"),
+                noah_workspace::SourceKind::Obj => source.path.clone(),
+                _ => return Err("a fonte selecionada não é uma malha OBJ independente ou de run".into()),
+            };
+            if !input.is_file() {
+                return Err("arquivo OBJ da malha não encontrado".into());
+            }
+            let parent = self.preferences.directory(Purpose::CleaningOutput);
+            let output = parent.join(jobs::available_name(&parent, "solidificacao"));
+            Ok((input, output))
+        })();
+        match result {
+            Err(error) => {
+                self.message = error.to_string();
+                self.error = true;
+            }
+            Ok((input, output)) => {
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let result = (|| -> noah_pipeline::Result<PathBuf> {
+                        if let Some(parent) = output.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        noah_photogrammetry::surface::solidify_obj(&input, &output)?;
+                        Ok(output)
+                    })();
+                    let _ = tx.send(result);
+                });
+                self.solidify_worker = Some(rx);
+                self.message = "Solidificação independente em andamento…".into();
+                self.error = false;
+            }
+        }
+    }
+
     pub(super) fn attach_selected_run(&mut self) {
         let result = (|| -> noah_pipeline::Result<()> {
             let path = self.selected_run().ok_or("selecione uma reconstrução")?;
