@@ -65,7 +65,7 @@ impl Desktop {
                 return Err("solidificação independente atua sobre malhas triangulares".into());
             }
             let source = self.scene.sources.get(item.source).ok_or("fonte da malha ausente")?;
-            let input = match source.kind {
+            let input = match &source.kind {
                 noah_workspace::SourceKind::RunSurface => source.path.join("exports/mesh.obj"),
                 noah_workspace::SourceKind::Obj => source.path.clone(),
                 _ => return Err("a fonte selecionada não é uma malha OBJ independente ou de run".into()),
