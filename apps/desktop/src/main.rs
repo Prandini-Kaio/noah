@@ -107,7 +107,7 @@ impl Desktop {
             scene.selected = Some(scene.items[0].id.clone());
         }
         let initial_module = if scene.items.is_empty() {
-            shell::Module::Reconstruction
+            shell::Module::Capture
         } else if scene.assemblies.is_empty() {
             shell::Module::Inspection
         } else {
