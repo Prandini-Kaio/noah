@@ -28,6 +28,10 @@ pub struct Revision {
     pub original_count: usize,
     pub kept_indices: Vec<usize>,
     pub operations: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub oriented_sha256: Option<String>,
+    #[serde(default)]
+    pub oriented_cloud_sha256: Option<String>,
 }
 fn hash(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
@@ -84,6 +88,8 @@ pub fn create(
         original_count: cloud.positions().len(),
         kept_indices: indices,
         operations,
+        oriented_sha256: None,
+        oriented_cloud_sha256: None,
     };
     let meta = serde_json::to_vec_pretty(&m)?;
     if meta.len() > 16 * 1024 * 1024 {
@@ -94,6 +100,60 @@ pub fn create(
     write(output, "cloud.ply", &bytes)?;
     write(output, "cloud-revision.json", &meta)
 }
+/// Create a dense revision while retaining the original COLMAP normals and attributes.
+pub fn create_oriented(
+    output: &Path,
+    source: SourceRef,
+    cloud: &PointCloud,
+    indices: Vec<usize>,
+    operations: Vec<serde_json::Value>,
+    oriented_ply: &[u8],
+) -> Result<()> {
+    let oriented = crate::colmap_ply::parse_oriented_cloud(oriented_ply)?;
+    if &oriented != cloud {
+        return Err("PLY orientado não corresponde à nuvem exibida para edição".into());
+    }
+    let filtered = crate::colmap_ply::filter_oriented_cloud(oriented_ply, &indices)?;
+    let filtered_cloud = crate::colmap_ply::parse_oriented_cloud(&filtered)?;
+    if cleaning::subset(cloud, &indices)? != filtered_cloud {
+        return Err("filtragem orientada não preservou os pontos selecionados".into());
+    }
+    if !source.path.is_absolute() || source.sha256.len() != 64 || operations.len() > 64 {
+        return Err("fonte/receita de revisão inválida".into());
+    }
+    let original = ply::encode(cloud);
+    let bytes = ply::encode(&filtered_cloud);
+    if original.len() as u64 > crate::MAX_PLY_BYTES
+        || bytes.len() as u64 > crate::MAX_PLY_BYTES
+        || oriented_ply.len() as u64 > crate::MAX_PLY_BYTES
+        || filtered.len() as u64 > crate::MAX_PLY_BYTES
+    {
+        return Err("nuvem excede limite".into());
+    }
+    let m = Revision {
+        schema_version: 1,
+        id: format!("{:032x}", crate::new_id()),
+        source,
+        original_sha256: hash(&original),
+        cloud_sha256: hash(&bytes),
+        original_count: cloud.positions().len(),
+        kept_indices: indices,
+        operations,
+        oriented_sha256: Some(hash(oriented_ply)),
+        oriented_cloud_sha256: Some(hash(&filtered)),
+    };
+    let meta = serde_json::to_vec_pretty(&m)?;
+    if meta.len() > 16 * 1024 * 1024 {
+        return Err("receita excede limite".into());
+    }
+    fs::create_dir(output)?;
+    write(output, "original.ply", &original)?;
+    write(output, "cloud.ply", &bytes)?;
+    write(output, "oriented-original.ply", oriented_ply)?;
+    write(output, "oriented-cloud.ply", &filtered)?;
+    write(output, "cloud-revision.json", &meta)
+}
+
 pub fn load(root: &Path) -> Result<(Revision, PointCloud)> {
     if fs::symlink_metadata(root)?.file_type().is_symlink() {
         return Err("diretório de revisão não pode ser link".into());
@@ -121,7 +181,66 @@ pub fn load(root: &Path) -> Result<(Revision, PointCloud)> {
     {
         return Err("índices da revisão não correspondem à nuvem".into());
     }
+    match (&m.oriented_sha256, &m.oriented_cloud_sha256) {
+        (Some(original_hash), Some(clean_hash)) => {
+            let oriented_original = read(root, "oriented-original.ply", crate::MAX_PLY_BYTES)?;
+            let oriented_clean = read(root, "oriented-cloud.ply", crate::MAX_PLY_BYTES)?;
+            if hash(&oriented_original) != *original_hash || hash(&oriented_clean) != *clean_hash {
+                return Err("atributos orientados da revisão foram adulterados".into());
+            }
+            if crate::colmap_ply::parse_oriented_cloud(&oriented_original)? != original
+                || crate::colmap_ply::parse_oriented_cloud(&oriented_clean)? != cloud
+            {
+                return Err("PLY orientado não corresponde à geometria da revisão".into());
+            }
+        }
+        (None, None) => {}
+        _ => return Err("metadados orientados incompletos".into()),
+    }
     Ok((m, cloud))
+}
+
+/// Load the oriented PLY associated with a dense revision, if this is one.
+pub fn load_oriented(root: &Path) -> Result<Option<Vec<u8>>> {
+    let (revision, _) = load(root)?;
+    if revision.oriented_sha256.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(read(root, "oriented-cloud.ply", crate::MAX_PLY_BYTES)?))
+}
+
+/// Resolve a dense revision chain to the immutable COLMAP dense artifact and root indices.
+pub fn dense_selection(root: &Path) -> Result<(SourceRef, Vec<usize>)> {
+    resolve_dense(root, 0)
+}
+fn resolve_dense(root: &Path, depth: usize) -> Result<(SourceRef, Vec<usize>)> {
+    if depth >= 16 {
+        return Err("cadeia de revisão excede 16 níveis".into());
+    }
+    let (revision, _) = load(root)?;
+    if revision.oriented_sha256.is_none() || revision.oriented_cloud_sha256.is_none() {
+        return Err("revisão não contém normais orientadas para Poisson".into());
+    }
+    if revision.source.kind == "dense_run" {
+        return Ok((revision.source, revision.kept_indices));
+    }
+    if revision.source.kind != "cloud_revision" {
+        return Err("revisão densa sem origem COLMAP rastreável".into());
+    }
+    let parent = &revision.source.path;
+    let parent_meta = read(parent, "cloud-revision.json", 16 * 1024 * 1024)?;
+    if hash(&parent_meta) != revision.source.sha256 {
+        return Err("revisão densa pai alterada".into());
+    }
+    let (parent_revision, _) = load(parent)?;
+    if parent_revision.oriented_cloud_sha256.as_deref() != revision.oriented_sha256.as_deref() {
+        return Err("normais da revisão não correspondem à revisão pai".into());
+    }
+    let (source, parent_indices) = resolve_dense(parent, depth + 1)?;
+    let indices = revision.kept_indices.iter().map(|&index| {
+        parent_indices.get(index).copied().ok_or("índice fora da revisão densa pai")
+    }).collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok((source, indices))
 }
 
 /// Resolve a bounded immutable revision chain to original sparse-run indices.
