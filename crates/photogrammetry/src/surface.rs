@@ -223,6 +223,21 @@ pub fn from_clean_dense_revision(config: Config, revision_root: &Path) -> Result
     if dense_artifact.kind != "dense_point_cloud_colmap" {
         return Err("artefato denso sem normais COLMAP registradas".into());
     }
+    required(&parent, "exports/sparse.ply")?;
+    required(&parent, "exports/reconstruction.json")?;
+    let reconstruction_meta: serde_json::Value = serde_json::from_slice(&read_bounded(
+        &controlled(&config.source, "exports/reconstruction.json")?,
+        4 * 1024 * 1024,
+    )?)?;
+    let model = reconstruction_meta["selected_model"]
+        .as_str()
+        .ok_or("run denso sem modelo esparso selecionado")?;
+    if model.is_empty() || model.len() > 20 || !model.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("submodelo de origem inválido".into());
+    }
+    for file in ["cameras.txt", "images.txt", "points3D.txt"] {
+        required(&parent, &format!("model-{model}/{file}"))?;
+    }
     let (source, indices) = noah_storage::cloud_revision::dense_selection(revision_root)?;
     if source.kind != "dense_run"
         || fs::canonicalize(&source.path)? != fs::canonicalize(&config.source)?
@@ -281,6 +296,28 @@ pub fn from_clean_dense_revision(config: Config, revision_root: &Path) -> Result
             &serde_json::to_vec_pretty(&parent)?,
         )?;
         job.artifact("parent-run.json", "parent_manifest_snapshot")?;
+        fs::create_dir(job.root().join(format!("model-{model}")))?;
+        for file in ["cameras.txt", "images.txt", "points3D.txt"] {
+            let relative = format!("model-{model}/{file}");
+            copy_registered(&config.source, &job, &parent, &relative, &relative)?;
+            job.artifact(&relative, "colmap_text_model")?;
+        }
+        copy_registered(
+            &config.source,
+            &job,
+            &parent,
+            "exports/sparse.ply",
+            "exports/sparse.ply",
+        )?;
+        job.artifact("exports/sparse.ply", "sparse_point_cloud")?;
+        copy_registered(
+            &config.source,
+            &job,
+            &parent,
+            "exports/reconstruction.json",
+            "exports/reconstruction.json",
+        )?;
+        job.artifact("exports/reconstruction.json", "cameras_and_poses")?;
         let revision_meta = read_bounded(
             &revision_root.join("cloud-revision.json"),
             16 * 1024 * 1024,
