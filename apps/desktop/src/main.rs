@@ -556,9 +556,9 @@ impl eframe::App for Desktop {
         match solidification_poll {
             Some(Ok(Ok(output))) => {
                 self.solidify_worker = None;
+                self.load_source(output.join("solid.obj"));
                 self.message = format!("Sólido criado em {}. Abrindo resultado.", output.display());
                 self.error = false;
-                self.load_source(output.join("solid.obj"));
             }
             Some(Ok(Err(error))) => {
                 self.solidify_worker = None;
