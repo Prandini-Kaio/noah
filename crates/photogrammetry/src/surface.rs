@@ -239,7 +239,6 @@ pub fn from_clean_dense_revision(config: Config, revision_root: &Path) -> Result
         job.artifact("cleaning.json", "dense_cloud_cleaning_revision")?;
         fs::create_dir(job.root().join("exports"))?;
         write_new(&job.root().join("exports/dense.ply"), &cleaned)?;
-        job.artifact("exports/dense.ply", "dense_point_cloud_colmap")?;
         export_dense_preview(&mut job)?;
         mesh(&mut job, Method::PoissonDense, Path::new(""))?;
         job.succeed()
