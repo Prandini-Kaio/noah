@@ -92,8 +92,8 @@ pub fn apply(ctx: &egui::Context, theme: ThemeMode) {
     style.visuals.widgets.active.weak_bg_fill = p.selection;
     style.visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.primary);
     style.visuals.widgets.active.corner_radius = CornerRadius::same(7);
-    style.spacing.item_spacing = egui::vec2(10., 10.);
-    style.spacing.button_padding = egui::vec2(14., 8.);
+    style.spacing.item_spacing = egui::vec2(8., 6.);
+    style.spacing.button_padding = egui::vec2(10., 5.);
     style.animation_time = 0.18;
     style
         .text_styles
