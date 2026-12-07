@@ -48,7 +48,7 @@ impl Desktop {
                     .inner_margin(egui::Margin::symmetric(16, 8)),
             )
             .show(ctx, |ui| {
-                if self.pending.is_some() {
+                if self.pending.is_some() || self.solidify_worker.is_some() {
                     ui.disable();
                 }
                 ui.horizontal(|ui| {
@@ -174,7 +174,7 @@ impl Desktop {
                         if self.tree_matches.is_empty() && !self.tree_search.is_empty() {
                             ui.label("Nenhum resultado para a busca.");
                         }
-                        ui.add_enabled_ui(self.pending.is_none() && self.blast.is_none() && self.revisions.preview.is_none(), |ui| {
+                        ui.add_enabled_ui(self.pending.is_none() && self.solidify_worker.is_none() && self.blast.is_none() && self.revisions.preview.is_none(), |ui| {
                             self.tree(ui, None, 0)
                         });
                         if self.scene.items.is_empty() {
@@ -235,7 +235,7 @@ if ui.button("Sair da comparação").clicked(){self.end_comparison();}return;}
             let group=self.scene.selected.as_ref().and_then(|id|self.scene.assemblies.iter().find(|g|&g.id==id));
             egui::Frame::group(ui.style()).fill(p.elevated).show(ui,|ui|{ui.set_min_width(ui.available_width());if let Some(i)=item{ui.colored_label(p.primary,if matches!(i.geometry.as_ref(),Geometry::Points(_)){"NUVEM SELECIONADA"}else{"MALHA SELECIONADA"});ui.strong(&i.name);ui.label(if i.visible{"Visível no viewport"}else{"Oculta no viewport"});ui.label(RichText::new(self.selection_path()).size(10.).color(p.secondary));}else if let Some(g)=group{ui.colored_label(p.primary,"MONTAGEM SELECIONADA");ui.strong(&g.name);ui.label(RichText::new(self.selection_path()).size(10.).color(p.secondary));}else{ui.strong("Nenhum objeto selecionado");ui.label("Selecione na estrutura ou clique na geometria.");}});
             ui.horizontal(|ui|{for(tab,label)in["Objeto","Análise","Ações"].iter().enumerate(){ui.selectable_value(&mut self.inspector_tab,tab,*label);}});ui.separator();
-            egui::ScrollArea::vertical().id_salt(("inspector_body",self.inspector_tab)).show(ui,|ui|{ui.add_enabled_ui(self.pending.is_none(),|ui|{match self.inspector_tab{
+            egui::ScrollArea::vertical().id_salt(("inspector_body",self.inspector_tab)).show(ui,|ui|{ui.add_enabled_ui(self.pending.is_none() && self.solidify_worker.is_none(),|ui|{match self.inspector_tab{
                 0=>{if self.blast.is_some(){ui.label("Fragmentação ativa. Restaure para editar o objeto.");if ui.button("Abrir efeitos").clicked(){self.show_effects=true;}}else{ui.label("Somente o objeto identificado acima será alterado.");self.selection_properties(ui);}},
                 1=>self.inspection_summary(ui),
                 _=>{
