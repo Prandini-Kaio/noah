@@ -198,11 +198,45 @@ impl Desktop {
                         ui.label(if self.scene.items.is_empty(){"Nenhum objeto 3D aberto".into()}else{format!("{} nuvens · {} malhas",clouds,self.scene.items.len()-clouds)});
                         if self.reconstruction.worker.is_some(){ui.colored_label(p.warning,"Reconstrução em andamento");}
                         else if self.cleaning_target().is_some(){ui.colored_label(p.warning,"Editando nuvem · revisão ainda não salva");}
+                        else if self.solidify_worker.is_some(){ui.colored_label(p.warning,"Solidificação em andamento");}
                         else if self.scene.explosion>0.||self.blast.is_some(){ui.colored_label(p.warning,"Vista explodida · apresentação");}
                         ui.add_space(8.);
-                        ui.add_space(12.);
+                        egui::CollapsingHeader::new("RUNS E ARTEFATOS")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                if let Some(run) = self.selected_run() {
+                                    let label = run.file_name()
+                                        .and_then(|name| name.to_str())
+                                        .unwrap_or("Run selecionado");
+                                    ui.label(RichText::new(label).strong().color(p.primary));
+                                    ui.label(RichText::new(run.display().to_string()).size(9.).color(p.secondary));
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.small_button("Resultados").clicked() {
+                                            self.attach_selected_run();
+                                            self.show_reconstruction = true;
+                                        }
+                                        if ui.small_button("Gerar superfície").clicked() {
+                                            self.configure_selected_run();
+                                        }
+                                    });
+                                } else {
+                                    ui.label(RichText::new("Selecione um run ou uma revisão na árvore para acessar seus artefatos.").size(10.).color(p.secondary));
+                                }
+                                if ui.small_button("Abrir pipeline de reconstrução…").clicked() {
+                                    self.module = Module::Reconstruction;
+                                    self.pipeline_tab = if self.reconstruction.worker.is_some() {
+                                        1
+                                    } else if self.reconstruction.manifest.is_some() {
+                                        2
+                                    } else {
+                                        0
+                                    };
+                                    self.show_reconstruction = true;
+                                }
+                            });
+                        ui.add_space(8.);
                         ui.separator();
-                        ui.label(RichText::new("ESTRUTURA DO CONJUNTO").size(11.).strong());
+                        ui.label(RichText::new("MONTAGEM E OBJETOS").size(11.).strong());
                         ui.add_space(8.);
                         ui.add(
                             egui::TextEdit::singleline(&mut self.tree_search)
