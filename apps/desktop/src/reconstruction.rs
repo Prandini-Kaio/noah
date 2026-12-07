@@ -24,17 +24,23 @@ impl Desktop {
             let path = self
                 .selected_run()
                 .ok_or("selecione uma reconstrução ou revisão de nuvem na estrutura")?;
-            let (source, revision) = if path.join("cloud-revision.json").is_file() {
-                let (s, _) = noah_storage::cloud_revision::run_selection(&path)?;
-                (s.path, Some(path))
+            let (source, revision, dense) = if path.join("cloud-revision.json").is_file() {
+                let (meta, _) = noah_storage::cloud_revision::load(&path)?;
+                if meta.oriented_sha256.is_some() {
+                    let (s, _) = noah_storage::cloud_revision::dense_selection(&path)?;
+                    (s.path, Some(path), true)
+                } else {
+                    let (s, _) = noah_storage::cloud_revision::run_selection(&path)?;
+                    (s.path, Some(path), false)
+                }
             } else {
-                (path, None)
+                (path, None, false)
             };
             self.reconstruction.refine_parent = None;
             self.reconstruction.source_run = Some(source);
             self.reconstruction.clean_revision = revision;
             self.reconstruction.mesh = true;
-            self.reconstruction.dense = false;
+            self.reconstruction.dense = dense;
             self.reconstruction.name = self.reconstruction.available_name("malha");
             Ok(())
         })();
@@ -47,6 +53,63 @@ impl Desktop {
             "Origem selecionada. Configure a nova superfície no passo 1.",
         );
     }
+    pub(super) fn start_solidification(&mut self) {
+        if self.solidify_worker.is_some() {
+            return;
+        }
+        let result = (|| -> noah_pipeline::Result<(PathBuf, PathBuf, String)> {
+            let item = self.scene.items.iter()
+                .find(|i| Some(&i.id) == self.scene.selected.as_ref())
+                .ok_or("selecione uma malha")?;
+            if !matches!(item.geometry.as_ref(), Geometry::Mesh(_)) {
+                return Err("solidificação independente atua sobre malhas triangulares".into());
+            }
+            let source = self.scene.sources.get(item.source).ok_or("fonte da malha ausente")?;
+            let (input, expected_hash) = match &source.kind {
+                noah_workspace::SourceKind::RunSurface => {
+                    let manifest = noah_pipeline::inspect(&source.path)?;
+                    let artifact = manifest.artifacts.iter()
+                        .find(|a| a.path == "exports/mesh.obj" && a.kind == "surface_mesh_obj")
+                        .ok_or("run sem OBJ de superfície registrado")?;
+                    (source.path.join("exports/mesh.obj"), artifact.sha256.clone())
+                }
+                noah_workspace::SourceKind::Obj => (source.path.clone(), source.sha256.clone()),
+                _ => return Err("a fonte selecionada não é uma malha OBJ independente ou de run".into()),
+            };
+            if !input.is_file() {
+                return Err("arquivo OBJ da malha não encontrado".into());
+            }
+            let parent = self.preferences.directory(Purpose::CleaningOutput);
+            let output = parent.join(jobs::available_name(&parent, "solidificacao"));
+            Ok((input, output, expected_hash))
+        })();
+        match result {
+            Err(error) => {
+                self.message = error.to_string();
+                self.error = true;
+            }
+            Ok((input, output, expected_hash)) => {
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let result = (|| -> noah_pipeline::Result<PathBuf> {
+                        if noah_pipeline::hash_file(&input, noah_storage::MAX_PLY_BYTES)?.0 != expected_hash {
+                            return Err("malha de origem foi alterada desde que foi aberta".into());
+                        }
+                        if let Some(parent) = output.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        noah_photogrammetry::surface::solidify_obj(&input, &output)?;
+                        Ok(output)
+                    })();
+                    let _ = tx.send(result);
+                });
+                self.solidify_worker = Some(rx);
+                self.message = "Solidificação independente em andamento…".into();
+                self.error = false;
+            }
+        }
+    }
+
     pub(super) fn attach_selected_run(&mut self) {
         let result = (|| -> noah_pipeline::Result<()> {
             let path = self.selected_run().ok_or("selecione uma reconstrução")?;
@@ -175,9 +238,21 @@ if ui.button("Usar fotos adicionais do kit").clicked()&&let Some(path)=kit_path(
      else if let Some(source)=&self.reconstruction.source_run{ui.label(format!("Run de origem: {}",source.display()));if let Some(revision)=&self.reconstruction.clean_revision{ui.label(format!("Revisão limpa: {}",revision.display()));}ui.label("A nova superfície reutiliza câmeras e pontos. O run original é preservado.");}
      else{ui.horizontal(|ui|{if ui.button("Escolher fotografias…").clicked(){self.choose(Purpose::Images);}
 if ui.button("Usar fotos do kit").clicked()&&let Some(path)=kit_path("pipeline/fotos"){self.preferences.images=path.clone();self.reconstruction.images=path;self.reconstruction.name=self.reconstruction.available_name("reconstrucao-kit");self.save_preferences();self.notice(Ok(()),"12 fotos sintéticas do kit selecionadas. Você pode prepará-las antes de reconstruir.");}});ui.label(if self.reconstruction.images.as_os_str().is_empty(){"Nenhuma pasta de fotos selecionada".into()}else{self.reconstruction.images.display().to_string()});if ui.add_enabled(self.reconstruction.images.is_dir(),egui::Button::new("Preparar/selecionar imagens…")).clicked(){self.preparation.open=true;}}
-     ui.separator();ui.heading("Resultado desejado");let mut mode=(self.reconstruction.dense,self.reconstruction.mesh);egui::ComboBox::from_id_salt("pipeline_mode").selected_text(mode_name(mode)).width(480.).show_ui(ui,|ui|{for value in [(false,false),(false,true),(true,false),(true,true)]{ui.selectable_value(&mut mode,value,mode_name(value));}});self.reconstruction.dense=mode.0;self.reconstruction.mesh=mode.1;
-     ui.label(match mode{(false,false)=>"Produz pontos e câmeras; indicado para inspecionar e limpar a nuvem.",(false,true)=>"Produz uma superfície aproximada da nuvem esparsa, sem textura.",(true,false)=>"Produz nuvem densa com profundidade; requer COLMAP com CUDA/GPU NVIDIA.",_=>"Densifica com CUDA, gera superfície Poisson e tenta fechar aberturas pequenas para exportar um objeto sólido validado."});
-     if mode.0{ui.colored_label(p.warning,"O fluxo denso completo ainda não foi validado em GPU nesta prévia.");}
+     ui.separator();ui.heading("Resultado desejado");
+     if self.reconstruction.clean_revision.is_some() {
+      self.reconstruction.mesh=true;
+      if self.reconstruction.dense {
+       ui.label("Revisão densa selecionada: gerar nova superfície Poisson usando as normais preservadas. A nuvem original não será alterada.");
+      } else {
+       ui.label("Revisão esparsa selecionada: gerar nova superfície Delaunay CPU usando os pontos mantidos.");
+      }
+     } else {
+      let mut mode=(self.reconstruction.dense,self.reconstruction.mesh);
+      egui::ComboBox::from_id_salt("pipeline_mode").selected_text(mode_name(mode)).width(480.).show_ui(ui,|ui|{for value in [(false,false),(false,true),(true,false),(true,true)]{ui.selectable_value(&mut mode,value,mode_name(value));}});
+      self.reconstruction.dense=mode.0;self.reconstruction.mesh=mode.1;
+      ui.label(match mode{(false,false)=>"Produz pontos e câmeras; indicado para inspecionar e limpar a nuvem.",(false,true)=>"Produz uma superfície aproximada da nuvem esparsa, sem textura.",(true,false)=>"Produz nuvem densa com profundidade; requer COLMAP com CUDA/GPU NVIDIA.",_=>"Densifica com CUDA, gera superfície Poisson e tenta fechar aberturas pequenas para exportar um objeto sólido validado."});
+      if mode.0{ui.colored_label(p.warning,"O fluxo denso completo ainda não foi validado em GPU nesta prévia.");}
+     }
      ui.separator();ui.heading("Destino desta execução");ui.horizontal(|ui|{if ui.button("Pasta de resultados…").clicked(){self.choose(Purpose::Output);}ui.label(self.reconstruction.parent.display().to_string());});ui.horizontal(|ui|{ui.label("Nome novo");ui.text_edit_singleline(&mut self.reconstruction.name);});ui.label("Cada execução cria uma pasta nova. Nunca substitui resultados existentes.");
      ui.collapsing("Configuração avançada da pipeline",|ui|{ui.horizontal(|ui|{ui.label("Limite por etapa / segundos");ui.add(egui::DragValue::new(&mut self.reconstruction.timeout).range(1..=86400));});});
     });

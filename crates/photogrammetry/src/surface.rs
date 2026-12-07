@@ -152,6 +152,60 @@ fn copy_registered(
     }
     Ok(())
 }
+/// Independently solidify an existing OBJ mesh; does not invoke COLMAP or alter its source.
+pub fn solidify_obj(input: &Path, output: &Path) -> Result<()> {
+    let input = fs::canonicalize(input)?;
+    let source_hash = hash_file(&input, noah_storage::MAX_PLY_BYTES)?.0;
+    let bytes = read_bounded(&input, noah_storage::MAX_PLY_BYTES)?;
+    if hash_file(&input, noah_storage::MAX_PLY_BYTES)?.0 != source_hash {
+        return Err("malha de origem foi alterada durante a solidificação".into());
+    }
+    let mesh = noah_storage::obj::parse(&bytes)?;
+    let before = noah_geometry::topology::inspect(&mesh);
+    let result = noah_geometry::topology::close_boundaries(
+        &mesh,
+        noah_geometry::topology::MAX_SOLID_BOUNDARY_LOOP_EDGES,
+    )?;
+    let obj = noah_storage::colmap_ply::encode_obj(&result.mesh)?;
+    noah_storage::obj::parse(&obj)?;
+    let metadata = serde_json::json!({
+        "schema_version": 1,
+        "source_path": input,
+        "source_sha256": source_hash,
+        "method": "small_boundary_loop_fan_cap",
+        "unit": "unknown",
+        "metrology_validated": false,
+        "topology_before": {
+            "boundary_edges": before.boundary_edges,
+            "boundary_loops": before.boundary_loops,
+            "non_manifold_edges": before.non_manifold_edges,
+            "inconsistent_edges": before.inconsistent_edges,
+            "watertight": before.watertight
+        },
+        "topology_after": {
+            "boundary_edges": result.report.boundary_edges,
+            "boundary_loops": result.report.boundary_loops,
+            "non_manifold_edges": result.report.non_manifold_edges,
+            "inconsistent_edges": result.report.inconsistent_edges,
+            "watertight": result.report.watertight
+        },
+        "filled_loops": result.filled_loops,
+        "filled_edges": result.filled_edges,
+        "vertex_count": result.mesh.positions().len(),
+        "face_count": result.mesh.triangles().len()
+    });
+    if output.exists() {
+        return Err("destino já existe; escolha um novo nome para preservar resultados".into());
+    }
+    fs::create_dir(output)?;
+    write_new(&output.join("solid.obj"), &obj)?;
+    write_new(
+        &output.join("solid.metadata.json"),
+        &serde_json::to_vec_pretty(&metadata)?,
+    )?;
+    Ok(())
+}
+
 /// New run snapshots images/cameras and records parent manifest; never mutates parent.
 pub fn from_run(config: Config) -> Result<()> {
     derive(config, None)
@@ -160,6 +214,133 @@ pub fn from_run(config: Config) -> Result<()> {
 pub fn from_clean_revision(config: Config, revision: &Path) -> Result<()> {
     derive(config, Some(revision))
 }
+/// Generate a Poisson surface from a cleaned dense revision, without requiring sparse IDs.
+pub fn from_clean_dense_revision(config: Config, revision_root: &Path) -> Result<()> {
+    if config.method != Method::PoissonDense {
+        return Err("revisão densa exige Poisson".into());
+    }
+    let parent = inspect(&config.source)?;
+    if matches!(parent.status, Status::Prepared | Status::Running) {
+        return Err("aguarde o término do processamento denso de origem".into());
+    }
+    let dense_artifact = required(&parent, "exports/dense.ply")?;
+    if dense_artifact.kind != "dense_point_cloud_colmap" {
+        return Err("artefato denso sem normais COLMAP registradas".into());
+    }
+    required(&parent, "exports/sparse.ply")?;
+    required(&parent, "exports/reconstruction.json")?;
+    let reconstruction_meta: serde_json::Value = serde_json::from_slice(&read_bounded(
+        &controlled(&config.source, "exports/reconstruction.json")?,
+        4 * 1024 * 1024,
+    )?)?;
+    let model = reconstruction_meta["selected_model"]
+        .as_str()
+        .ok_or("run denso sem modelo esparso selecionado")?;
+    if model.is_empty() || model.len() > 20 || !model.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("submodelo de origem inválido".into());
+    }
+    for file in ["cameras.txt", "images.txt", "points3D.txt"] {
+        required(&parent, &format!("model-{model}/{file}"))?;
+    }
+    let (source, indices) = noah_storage::cloud_revision::dense_selection(revision_root)?;
+    if source.kind != "dense_run"
+        || fs::canonicalize(&source.path)? != fs::canonicalize(&config.source)?
+        || source.sha256 != dense_artifact.sha256
+        || source.item_id != format!("run:{}:dense", parent.run_id)
+    {
+        return Err("revisão densa não pertence ao PLY deste run".into());
+    }
+    let original = read_bounded(
+        &controlled(&config.source, "exports/dense.ply")?,
+        noah_storage::MAX_PLY_BYTES,
+    )?;
+    if hash_file(&config.source.join("exports/dense.ply"), noah_storage::MAX_PLY_BYTES)?.0
+        != dense_artifact.sha256
+    {
+        return Err("PLY denso original foi alterado".into());
+    }
+    let expected = noah_storage::colmap_ply::filter_oriented_cloud(&original, &indices)?;
+    let cleaned = noah_storage::cloud_revision::load_oriented(revision_root)?
+        .ok_or("revisão não contém atributos orientados")?;
+    if expected != cleaned {
+        return Err("PLY orientado da revisão não corresponde aos índices rastreados".into());
+    }
+
+    let parameters = BTreeMap::from([
+        ("mode".into(), "poisson_from_clean_dense_revision".into()),
+        ("surface_method".into(), Method::PoissonDense.name().into()),
+        ("parent_run".into(), parent.run_id.clone()),
+        ("parent_dense_sha256".into(), dense_artifact.sha256.clone()),
+        ("clean_revision".into(), revision_root.display().to_string()),
+        ("threads".into(), "2".into()),
+    ]);
+    let mut job = Job::create(
+        &config.output,
+        &config.source.join("images"),
+        &config.engine,
+        parameters,
+        config.timeout,
+    )?;
+    let result = (|| -> Result<()> {
+        verify_engine(&mut job)?;
+        if job.manifest().inputs.len() != parent.inputs.len() {
+            return Err("quantidade de imagens do run pai mudou".into());
+        }
+        for input in &job.manifest().inputs {
+            let old = parent.inputs.iter().find(|old| {
+                Path::new(&old.snapshot).file_name().and_then(|s| s.to_str())
+                    == Some(input.original_name.as_str())
+            }).ok_or("snapshot de imagem não corresponde ao run pai")?;
+            if input.sha256 != old.sha256 {
+                return Err("imagem de origem alterada".into());
+            }
+        }
+        write_new(
+            &job.root().join("parent-run.json"),
+            &serde_json::to_vec_pretty(&parent)?,
+        )?;
+        job.artifact("parent-run.json", "parent_manifest_snapshot")?;
+        fs::create_dir(job.root().join("exports"))?;
+        fs::create_dir(job.root().join(format!("model-{model}")))?;
+        for file in ["cameras.txt", "images.txt", "points3D.txt"] {
+            let relative = format!("model-{model}/{file}");
+            copy_registered(&config.source, &job, &parent, &relative, &relative)?;
+            job.artifact(&relative, "colmap_text_model")?;
+        }
+        copy_registered(
+            &config.source,
+            &job,
+            &parent,
+            "exports/sparse.ply",
+            "exports/sparse.ply",
+        )?;
+        job.artifact("exports/sparse.ply", "sparse_point_cloud")?;
+        copy_registered(
+            &config.source,
+            &job,
+            &parent,
+            "exports/reconstruction.json",
+            "exports/reconstruction.json",
+        )?;
+        job.artifact("exports/reconstruction.json", "cameras_and_poses")?;
+        let revision_meta = read_bounded(
+            &revision_root.join("cloud-revision.json"),
+            16 * 1024 * 1024,
+        )?;
+        write_new(&job.root().join("cleaning.json"), &revision_meta)?;
+        job.artifact("cleaning.json", "dense_cloud_cleaning_revision")?;
+        write_new(&job.root().join("exports/dense.ply"), &cleaned)?;
+        export_dense_preview(&mut job)?;
+        mesh(&mut job, Method::PoissonDense, Path::new(""))?;
+        job.succeed()
+    })();
+    if let Err(error) = result {
+        job.fail(&error.to_string())?;
+        return Err(format!("{error}; derivação preservada em {}", job.root().display()).into());
+    }
+    Ok(())
+}
+
 fn derive(config: Config, revision: Option<&Path>) -> Result<()> {
     let m = inspect(&config.source)?;
     if matches!(m.status, Status::Prepared | Status::Running) {
@@ -312,4 +493,30 @@ fn derive(config: Config, revision: Option<&Path>) -> Result<()> {
         return Err(format!("{e}; derivação preservada em {}", job.root().display()).into());
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod solidification_tests {
+    use super::*;
+
+    #[test]
+    fn solidify_obj_creates_a_separate_watertight_result() {
+        let root = std::env::temp_dir().join(format!("noah-solid-{:032x}", noah_storage::new_id()));
+        fs::create_dir(&root).unwrap();
+        let input = root.join("surface.obj");
+        let output = root.join("derived-solid");
+        let source = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        fs::write(&input, source).unwrap();
+
+        solidify_obj(&input, &output).unwrap();
+
+        assert_eq!(fs::read(&input).unwrap(), source);
+        assert!(output.join("solid.metadata.json").is_file());
+        let bytes = fs::read(output.join("solid.obj")).unwrap();
+        let solid = noah_storage::obj::parse(&bytes).unwrap();
+        assert!(noah_geometry::topology::inspect(&solid).watertight);
+
+        fs::remove_dir_all(root).unwrap();
+    }
 }

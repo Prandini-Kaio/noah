@@ -48,7 +48,7 @@ impl Desktop {
                     .inner_margin(egui::Margin::symmetric(16, 8)),
             )
             .show(ctx, |ui| {
-                if self.pending.is_some() {
+                if self.pending.is_some() || self.solidify_worker.is_some() {
                     ui.disable();
                 }
                 ui.horizontal(|ui| {
@@ -86,7 +86,7 @@ impl Desktop {
                             self.choose(Purpose::SaveSession);
                             }
                         }
-                        if ui.add(egui::Button::new(RichText::new("Reconstruir…").color(p.background)).fill(p.primary)).clicked(){self.show_reconstruction=true;self.pipeline_tab=if self.reconstruction.worker.is_some(){1}else if self.reconstruction.manifest.is_some(){2}else{0};}
+                        if ui.add(egui::Button::new(RichText::new("Reconstruir…").color(p.background)).fill(p.primary)).clicked(){self.module=Module::Reconstruction;self.show_reconstruction=true;self.pipeline_tab=if self.reconstruction.worker.is_some(){1}else if self.reconstruction.manifest.is_some(){2}else{0};}
                         ui.menu_button("Importar…", |ui| {
                             if ui.button("Fotografias…").clicked() {
                                 self.choose(Purpose::Images);
@@ -105,7 +105,6 @@ impl Desktop {
                 ui.add_space(8.);
                 ui.horizontal(|ui| {
                     for m in [
-                        Module::Reconstruction,
                         Module::Assembly,
                         Module::Inspection,
                         Module::Measures,
@@ -161,7 +160,6 @@ impl Desktop {
                         else if self.cleaning_target().is_some(){ui.colored_label(p.warning,"Editando nuvem · revisão ainda não salva");}
                         else if self.scene.explosion>0.||self.blast.is_some(){ui.colored_label(p.warning,"Vista explodida · apresentação");}
                         ui.add_space(8.);
-                        egui::CollapsingHeader::new("Pipeline · etapas").default_open(self.scene.items.is_empty()).show(ui,|ui|{for(tab,label)in["1 · Configurar entrada","2 · Acompanhar processamento","3 · Visualizar / editar resultados"].iter().enumerate(){if ui.button(*label).clicked(){self.pipeline_tab=tab;self.show_reconstruction=true;self.module=Module::Reconstruction;}}});
                         ui.add_space(12.);
                         ui.separator();
                         ui.label(RichText::new("ESTRUTURA DO CONJUNTO").size(11.).strong());
@@ -176,7 +174,7 @@ impl Desktop {
                         if self.tree_matches.is_empty() && !self.tree_search.is_empty() {
                             ui.label("Nenhum resultado para a busca.");
                         }
-                        ui.add_enabled_ui(self.pending.is_none() && self.blast.is_none() && self.revisions.preview.is_none(), |ui| {
+                        ui.add_enabled_ui(self.pending.is_none() && self.solidify_worker.is_none() && self.blast.is_none() && self.revisions.preview.is_none(), |ui| {
                             self.tree(ui, None, 0)
                         });
                         if self.scene.items.is_empty() {
@@ -237,15 +235,18 @@ if ui.button("Sair da comparação").clicked(){self.end_comparison();}return;}
             let group=self.scene.selected.as_ref().and_then(|id|self.scene.assemblies.iter().find(|g|&g.id==id));
             egui::Frame::group(ui.style()).fill(p.elevated).show(ui,|ui|{ui.set_min_width(ui.available_width());if let Some(i)=item{ui.colored_label(p.primary,if matches!(i.geometry.as_ref(),Geometry::Points(_)){"NUVEM SELECIONADA"}else{"MALHA SELECIONADA"});ui.strong(&i.name);ui.label(if i.visible{"Visível no viewport"}else{"Oculta no viewport"});ui.label(RichText::new(self.selection_path()).size(10.).color(p.secondary));}else if let Some(g)=group{ui.colored_label(p.primary,"MONTAGEM SELECIONADA");ui.strong(&g.name);ui.label(RichText::new(self.selection_path()).size(10.).color(p.secondary));}else{ui.strong("Nenhum objeto selecionado");ui.label("Selecione na estrutura ou clique na geometria.");}});
             ui.horizontal(|ui|{for(tab,label)in["Objeto","Análise","Ações"].iter().enumerate(){ui.selectable_value(&mut self.inspector_tab,tab,*label);}});ui.separator();
-            egui::ScrollArea::vertical().id_salt(("inspector_body",self.inspector_tab)).show(ui,|ui|{ui.add_enabled_ui(self.pending.is_none(),|ui|{match self.inspector_tab{
+            egui::ScrollArea::vertical().id_salt(("inspector_body",self.inspector_tab)).show(ui,|ui|{ui.add_enabled_ui(self.pending.is_none() && self.solidify_worker.is_none(),|ui|{match self.inspector_tab{
                 0=>{if self.blast.is_some(){ui.label("Fragmentação ativa. Restaure para editar o objeto.");if ui.button("Abrir efeitos").clicked(){self.show_effects=true;}}else{ui.label("Somente o objeto identificado acima será alterado.");self.selection_properties(ui);}},
                 1=>self.inspection_summary(ui),
                 _=>{
                     let cloud=self.scene.selected.as_ref().and_then(|id|self.scene.items.iter().find(|i|&i.id==id)).is_some_and(|i|matches!(i.geometry.as_ref(),Geometry::Points(_)));
+                    let mesh=self.scene.selected.as_ref().and_then(|id|self.scene.items.iter().find(|i|&i.id==id)).is_some_and(|i|matches!(i.geometry.as_ref(),Geometry::Mesh(_)));
                     ui.strong("Geometria selecionada");
                     if ui.button("Revisões / comparar capturas…").clicked(){self.revisions.open=true;}
                     if ui.add_enabled(self.selected_run().is_some(),egui::Button::new("Adicionar fotos / nova revisão…")).clicked(){self.configure_refinement();}
                     if ui.add_enabled(cloud,egui::Button::new("Editar / limpar nuvem…")).on_hover_text("Selecionar pontos, recortar, tratar outliers e salvar revisão.").clicked(){if self.cleaning_target().is_none(){let r=self.begin_cleaning();self.notice(r,"Edição de nuvem iniciada.");}self.cleaning.open=true;}
+                    if ui.add_enabled(mesh && self.solidify_worker.is_none(),egui::Button::new("Gerar sólido a partir desta malha")).on_hover_text("Cria uma nova malha fechada sem alterar a superfície de origem.").clicked(){self.start_solidification();}
+                    if self.solidify_worker.is_some(){ui.horizontal(|ui|{ui.spinner();ui.label("Solidificação em andamento…");});}
                     if ui.add_enabled(self.scene.selected.is_some(),egui::Button::new("Enquadrar seleção")).clicked(){let r=self.scene.fit(true);self.notice(r,"Seleção enquadrada.");}
                     if ui.add_enabled(self.selected_run().is_some(),egui::Button::new("Resultados desta reconstrução…")).clicked(){self.attach_selected_run();}
                     if ui.add_enabled(self.selected_run().is_some(),egui::Button::new("Gerar superfície desta origem…")).clicked(){self.configure_selected_run();}
@@ -258,8 +259,6 @@ if ui.button("Sair da comparação").clicked(){self.end_comparison();}return;}
                     if ui.button("Medir e anotar…").clicked(){self.show_measurements=true;}
                     if ui.add_enabled(self.scene.selected.as_ref().is_some_and(|id|self.scene.items.iter().any(|i|&i.id==id)),egui::Button::new("Exportar objeto montado…")).clicked(){self.choose(Purpose::Export);}
                     if ui.button("Exportar relatório…").clicked(){self.choose(Purpose::ExportMeasurements);}
-                    ui.separator();if ui.button("Configurar reconstrução…").clicked(){self.show_reconstruction=true;self.pipeline_tab=0;}
-if ui.button("Configurações gerais…").clicked(){self.show_general=true;}
                 }
             }});});
         });
@@ -328,41 +327,6 @@ if ui.button("Configurações gerais…").clicked(){self.show_general=true;}
                             ui.selectable_value(&mut self.tool, Tool::Orbit, "Órbita");
                         });
                     ui.separator();
-                    let cloud = self
-                        .scene
-                        .selected
-                        .as_ref()
-                        .and_then(|id| self.scene.items.iter().find(|i| &i.id == id))
-                        .is_some_and(|i| matches!(i.geometry.as_ref(), Geometry::Points(_)));
-                    if cloud
-                        && ui
-                            .button(if self.cleaning_target().is_some() {
-                                "Retomar edição"
-                            } else {
-                                "Editar nuvem"
-                            })
-                            .clicked()
-                    {
-                        if self.cleaning_target().is_none() {
-                            let r = self.begin_cleaning();
-                            self.notice(r, "Edição da nuvem iniciada.");
-                        }
-                        self.cleaning.open = true;
-                    }
-                    if ui.button("Comparar…").clicked() {
-                        self.revisions.open = true;
-                    }
-                    if ui.button("Desmontagem…").clicked() {
-                        self.end_comparison();
-                        self.show_effects = true;
-                    }
-                    if ui.button("Medir").clicked() {
-                        self.end_comparison();
-                        self.restore_blast();
-                        self.show_measurements = true;
-                        self.module = Module::Measures;
-                        self.analysis_tab = true;
-                    }
                     ui.menu_button("Câmera…", |ui| {
                         for (projection, name) in [
                             (Projection::Perspective, "Perspectiva"),

@@ -6,6 +6,7 @@ struct Edit {
     id: String,
     cloud: PointCloud,
     source: SourceRef,
+    oriented_ply: Option<Vec<u8>>,
     active: Vec<bool>,
     selection: Vec<bool>,
     candidate: Option<Vec<bool>>,
@@ -83,19 +84,67 @@ impl Desktop {
             return Err("limpeza atua em nuvens, não malhas".into());
         };
         cleaning::validate(cloud, &vec![true; cloud.positions().len()])?;
-        let source = &self.scene.sources[item.source];
-        let kind = serde_json::to_value(&source.kind)?
+        let source_entry = &self.scene.sources[item.source];
+        let kind = serde_json::to_value(&source_entry.kind)?
             .as_str()
             .ok_or("tipo de fonte inválido")?
             .to_string();
-        let source = SourceRef {
-            path: source.path.clone(),
+        let mut source = SourceRef {
+            path: source_entry.path.clone(),
             kind,
-            sha256: source.sha256.clone(),
+            sha256: source_entry.sha256.clone(),
             item_id: item.id.clone(),
             unit: item.unit.clone(),
             frame: item.frame.clone(),
         };
+        let mut oriented_ply = None;
+
+        if source_entry.kind == noah_workspace::SourceKind::Ply
+            && source_entry.path.file_name().and_then(|n| n.to_str()) == Some("dense-view.ply")
+        {
+            let run_root = source_entry.path.parent().and_then(Path::parent)
+                .ok_or("não foi possível localizar o run da nuvem densa")?;
+            let manifest = noah_pipeline::inspect(run_root)?;
+            if matches!(manifest.status, noah_pipeline::Status::Prepared | noah_pipeline::Status::Running) {
+                return Err("aguarde o término do processamento antes de editar a nuvem densa".into());
+            }
+            let artifact = manifest.artifacts.iter()
+                .find(|a| a.path == "exports/dense.ply" && a.kind == "dense_point_cloud_colmap")
+                .ok_or("run sem PLY denso orientado registrado")?;
+            let raw = noah_pipeline::read_bounded(
+                &run_root.join("exports/dense.ply"),
+                noah_storage::MAX_PLY_BYTES,
+            )?;
+            if noah_pipeline::hash_file(&run_root.join("exports/dense.ply"), noah_storage::MAX_PLY_BYTES)?.0 != artifact.sha256
+                || noah_storage::colmap_ply::parse_oriented_cloud(&raw)? != *cloud
+            {
+                return Err("nuvem de visualização não corresponde ao PLY denso original".into());
+            }
+            source = SourceRef {
+                path: run_root.to_path_buf(),
+                kind: "dense_run".into(),
+                sha256: artifact.sha256.clone(),
+                item_id: format!("run:{}:dense", manifest.run_id),
+                unit: item.unit.clone(),
+                frame: item.frame.clone(),
+            };
+            oriented_ply = Some(raw);
+        } else if source_entry.kind == noah_workspace::SourceKind::CloudRevision {
+            if let Some(raw) = cloud_revision::load_oriented(&source_entry.path)? {
+                source = SourceRef {
+                    path: source_entry.path.clone(),
+                    kind: "cloud_revision".into(),
+                    sha256: noah_pipeline::hash_file(
+                        &source_entry.path.join("cloud-revision.json"),
+                        16 * 1024 * 1024,
+                    )?.0,
+                    item_id: item.id.clone(),
+                    unit: item.unit.clone(),
+                    frame: item.frame.clone(),
+                };
+                oriented_ply = Some(raw);
+            }
+        }
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
         for p in cloud.positions() {
@@ -109,6 +158,7 @@ impl Desktop {
             id: item.id.clone(),
             cloud: cloud.clone(),
             source,
+            oriented_ply,
             active: vec![true; n],
             selection: vec![false; n],
             candidate: None,
@@ -221,7 +271,7 @@ if ui.button("Cancelar prévia").clicked(){e.candidate=None;}});}
 if ui.button("Ver nuvem no viewport").clicked(){close=true;}});
      if ui.button("Descartar edição temporária").clicked(){discard=true;}
      ui.separator();ui.horizontal(|ui|{if ui.button("Pasta de resultados").clicked(){choose_output=true;}ui.label(self.cleaning.parent.display().to_string());});ui.horizontal(|ui|{ui.label("Novo nome");ui.text_edit_singleline(&mut self.cleaning.name);});
-     if ui.button("Salvar e abrir revisão limpa").clicked(){let name=&self.cleaning.name;if Path::new(name).components().count()!=1||matches!(name.as_str(),"."|"..")||name.trim().is_empty(){self.cleaning.status="Nome inválido".into();}else{let output=self.cleaning.parent.join(name);let e=e.clone();let(tx,rx)=mpsc::channel();std::thread::spawn(move||{let indices=e.active.iter().enumerate().filter_map(|(i,&a)|a.then_some(i)).collect();let result=cloud_revision::create(&output,e.source,&e.cloud,indices,e.recipe).map(|()|output);let _=tx.send(result);});self.cleaning.save_worker=Some(rx);}}
+     if ui.button("Salvar e abrir revisão limpa").clicked(){let name=&self.cleaning.name;if Path::new(name).components().count()!=1||matches!(name.as_str(),"."|"..")||name.trim().is_empty(){self.cleaning.status="Nome inválido".into();}else{let output=self.cleaning.parent.join(name);let e=e.clone();let(tx,rx)=mpsc::channel();std::thread::spawn(move||{let indices=e.active.iter().enumerate().filter_map(|(i,&a)|a.then_some(i)).collect();let result=if let Some(oriented)=e.oriented_ply.as_deref(){cloud_revision::create_oriented(&output,e.source,&e.cloud,indices,e.recipe,oriented)}else{cloud_revision::create(&output,e.source,&e.cloud,indices,e.recipe)}.map(|()|output);let _=tx.send(result);});self.cleaning.save_worker=Some(rx);}}
     }
    });if busy{ui.spinner();ctx.request_repaint_after(Duration::from_millis(75));}ui.label(&self.cleaning.status);ui.label("Até 200 mil pontos. Filtros podem remover detalhes reais; prévia não é classificação garantida. Desfazer guarda 8 operações; fechar mantém a edição temporária.");
   });
@@ -386,6 +436,7 @@ mod tests {
                 unit: "unknown".into(),
                 frame: "file".into(),
             },
+            oriented_ply: None,
             active: vec![true; 3],
             selection: vec![false; 3],
             candidate: Some(vec![false, false, true]),
