@@ -85,9 +85,6 @@ impl ReconstructionJob {
         } else if !self.images.is_dir() {
             return Some("Selecione a pasta de fotografias".into());
         }
-        if self.clean_revision.is_some() && self.dense {
-            return Some("Revisão sparse limpa exige superfície rápida CPU".into());
-        }
         None
     }
     pub fn ready_inputs(&self) -> bool {
@@ -147,9 +144,6 @@ impl ReconstructionJob {
         let source = self.source_run.clone();
         let refinement = self.refine_parent.clone();
         let clean = self.clean_revision.clone();
-        if clean.is_some() && self.dense {
-            return Err("revisão esparsa limpa exige malha CPU".into());
-        }
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let result = if let Some(parent) = refinement {
@@ -167,7 +161,11 @@ impl ReconstructionJob {
                     },
                 };
                 if let Some(path) = clean {
-                    noah_photogrammetry::surface::from_clean_revision(config, &path)
+                    if config.dense {
+                        noah_photogrammetry::surface::from_clean_dense_revision(config, &path)
+                    } else {
+                        noah_photogrammetry::surface::from_clean_revision(config, &path)
+                    }
                 } else {
                     noah_photogrammetry::surface::from_run(config)
                 }
