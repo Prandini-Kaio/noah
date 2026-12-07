@@ -22,32 +22,32 @@ impl Palette {
     pub fn new(theme: ThemeMode) -> Self {
         match theme {
             ThemeMode::ArcticDark => Self {
-                background: rgb(0x121C26),
-                surface: rgb(0x1B2A36),
-                elevated: rgb(0x273A49),
-                primary: rgb(0x8EBBD2),
-                text: rgb(0xE3ECF2),
-                secondary: rgb(0xA3B8C6),
-                border: rgb(0x354B5C),
-                viewport: rgb(0x202D38),
-                success: rgb(0x8AC1A9),
-                warning: rgb(0xE4B779),
-                error: rgb(0xD48F8F),
-                selection: rgb(0x324E61),
+                background: rgb(0x090D14),
+                surface: rgb(0x0E131D),
+                elevated: rgb(0x172231),
+                primary: rgb(0x38BDF8),
+                text: rgb(0xF1F5F9),
+                secondary: rgb(0x94A3B8),
+                border: rgb(0x263244),
+                viewport: rgb(0x070A10),
+                success: rgb(0x34D399),
+                warning: rgb(0xFBBF24),
+                error: rgb(0xFB7185),
+                selection: rgb(0x164E63),
             },
             ThemeMode::ArcticLight => Self {
-                background: rgb(0xECF1F3),
-                surface: rgb(0xD1DEE4),
-                elevated: rgb(0xF7FAFB),
-                primary: rgb(0x587E95),
-                text: rgb(0x324D60),
-                secondary: rgb(0x536B79),
-                border: rgb(0xBACBD4),
-                viewport: rgb(0xDCE5E9),
-                success: rgb(0x3B7963),
-                warning: rgb(0x97651E),
-                error: rgb(0xA35050),
-                selection: rgb(0xBACBD4),
+                background: rgb(0xF1F5F9),
+                surface: rgb(0xFFFFFF),
+                elevated: rgb(0xF8FAFC),
+                primary: rgb(0x0284C7),
+                text: rgb(0x0F172A),
+                secondary: rgb(0x475569),
+                border: rgb(0xE2E8F0),
+                viewport: rgb(0xCBD5E1),
+                success: rgb(0x059669),
+                warning: rgb(0xB45309),
+                error: rgb(0xDC2626),
+                selection: rgb(0xE0F2FE),
             },
         }
     }
@@ -92,8 +92,8 @@ pub fn apply(ctx: &egui::Context, theme: ThemeMode) {
     style.visuals.widgets.active.weak_bg_fill = p.selection;
     style.visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.primary);
     style.visuals.widgets.active.corner_radius = CornerRadius::same(7);
-    style.spacing.item_spacing = egui::vec2(10., 10.);
-    style.spacing.button_padding = egui::vec2(14., 8.);
+    style.spacing.item_spacing = egui::vec2(8., 6.);
+    style.spacing.button_padding = egui::vec2(10., 5.);
     style.animation_time = 0.18;
     style
         .text_styles
@@ -134,13 +134,13 @@ mod tests {
     #[test]
     fn palettes_follow_spec() {
         let d = Palette::new(ThemeMode::ArcticDark);
-        assert_eq!(d.background, rgb(0x121C26));
-        assert_eq!(d.viewport, rgb(0x202D38));
-        assert_eq!(d.primary, rgb(0x8EBBD2));
-        assert_eq!(d.selection, rgb(0x324E61));
+        assert_eq!(d.background, rgb(0x090D14));
+        assert_eq!(d.viewport, rgb(0x070A10));
+        assert_eq!(d.primary, rgb(0x38BDF8));
+        assert_eq!(d.selection, rgb(0x164E63));
         let l = Palette::new(ThemeMode::ArcticLight);
-        assert_eq!(l.background, rgb(0xECF1F3));
-        assert_eq!(l.text, rgb(0x324D60));
-        assert_eq!(l.elevated, rgb(0xF7FAFB));
+        assert_eq!(l.background, rgb(0xF1F5F9));
+        assert_eq!(l.text, rgb(0x0F172A));
+        assert_eq!(l.elevated, rgb(0xF8FAFC));
     }
 }
