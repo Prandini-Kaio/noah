@@ -152,6 +152,56 @@ fn copy_registered(
     }
     Ok(())
 }
+/// Independently solidify an existing OBJ mesh; does not invoke COLMAP or alter its source.
+pub fn solidify_obj(input: &Path, output: &Path) -> Result<()> {
+    let input = fs::canonicalize(input)?;
+    let bytes = read_bounded(&input, noah_storage::MAX_PLY_BYTES)?;
+    let mesh = noah_storage::obj::parse(&bytes)?;
+    let before = noah_geometry::topology::inspect(&mesh);
+    let result = noah_geometry::topology::close_boundaries(
+        &mesh,
+        noah_geometry::topology::MAX_SOLID_BOUNDARY_LOOP_EDGES,
+    )?;
+    let obj = noah_storage::colmap_ply::encode_obj(&result.mesh)?;
+    noah_storage::obj::parse(&obj)?;
+    let metadata = serde_json::json!({
+        "schema_version": 1,
+        "source_path": input,
+        "source_sha256": hash_file(&input, noah_storage::MAX_PLY_BYTES)?.0,
+        "method": "small_boundary_loop_fan_cap",
+        "unit": "unknown",
+        "metrology_validated": false,
+        "topology_before": {
+            "boundary_edges": before.boundary_edges,
+            "boundary_loops": before.boundary_loops,
+            "non_manifold_edges": before.non_manifold_edges,
+            "inconsistent_edges": before.inconsistent_edges,
+            "watertight": before.watertight
+        },
+        "topology_after": {
+            "boundary_edges": result.report.boundary_edges,
+            "boundary_loops": result.report.boundary_loops,
+            "non_manifold_edges": result.report.non_manifold_edges,
+            "inconsistent_edges": result.report.inconsistent_edges,
+            "watertight": result.report.watertight
+        },
+        "filled_loops": result.filled_loops,
+        "filled_edges": result.filled_edges,
+        "vertex_count": result.mesh.positions().len(),
+        "face_count": result.mesh.triangles().len()
+    });
+    if output.exists() {
+        return Err("destino já existe; escolha um novo nome para preservar resultados".into());
+    }
+    fs::create_dir(output)?;
+    write_new(&output.join("solid.obj"), &obj)?;
+    write_new(
+        &output.join("solid.metadata.json"),
+        &serde_json::to_vec_pretty(&metadata)?,
+    )?;
+    Ok(())
+}
+
 /// New run snapshots images/cameras and records parent manifest; never mutates parent.
 pub fn from_run(config: Config) -> Result<()> {
     derive(config, None)
