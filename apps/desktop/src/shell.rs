@@ -381,7 +381,7 @@ if ui.button("Sair da comparação").clicked(){self.end_comparison();}return;}
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(p.elevated)
-                    .stroke(egui::Stroke::new(1., p.border))
+                    .stroke(egui::Stroke::new(1_f32, p.border))
                     .corner_radius(egui::CornerRadius::same(18))
                     .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
