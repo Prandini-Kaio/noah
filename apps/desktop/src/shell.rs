@@ -2,6 +2,7 @@
 use super::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Module {
+    Capture,
     Reconstruction,
     Assembly,
     Inspection,
@@ -11,6 +12,7 @@ pub enum Module {
 impl Module {
     fn name(self) -> &'static str {
         match self {
+            Self::Capture => "Captura",
             Self::Reconstruction => "Reconstrução",
             Self::Assembly => "Montagem",
             Self::Inspection => "Inspeção",
@@ -41,21 +43,25 @@ impl Desktop {
     pub(super) fn header(&mut self, ctx: &egui::Context) {
         let p = self.palette();
         egui::TopBottomPanel::top("app_shell_header")
-            .exact_height(92.)
+            .exact_height(68.)
             .frame(
                 egui::Frame::new()
                     .fill(p.background)
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
+                    .inner_margin(egui::Margin::symmetric(14, 6)),
             )
             .show(ctx, |ui| {
                 if self.pending.is_some() || self.solidify_worker.is_some() {
                     ui.disable();
                 }
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("N").size(28.).color(p.primary));
-                    ui.label(RichText::new("NOAH 2.0").size(19.).strong());
-                    ui.add_space(12.);
-                    ui.menu_button("Workspace…", |ui| {
+                    ui.label(RichText::new("N").size(25.).strong().color(p.primary));
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("NOAH 2.0").size(15.).strong());
+                        ui.label(RichText::new("WORKSPACE 3D").size(9.).color(p.secondary));
+                    });
+                    ui.add_space(8.);
+                    ui.separator();
+                    ui.menu_button("Workspace", |ui| {
                         if ui.button("Novo workspace").clicked() {
                             self.request_replace(Replace::New);
                             ui.close();
@@ -68,43 +74,24 @@ impl Desktop {
                             self.choose(Purpose::Project);
                             ui.close();
                         }
+                        ui.separator();
                         if ui.button("Abrir peças de alinhamento do kit…").clicked() {
                             self.open_alignment_kit();
                             ui.close();
                         }
-                        if ui.button("Explorar armadura por camadas…").clicked(){self.choose(Purpose::ArmourDemo);ui.close();}
+                        if ui.button("Explorar armadura por camadas…").clicked() {
+                            self.choose(Purpose::ArmourDemo);
+                            ui.close();
+                        }
                         if ui.button("Explorar montagem de exemplo…").clicked() {
                             self.choose(Purpose::Demo);
                             ui.close();
                         }
                     });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Configurações…").clicked(){self.show_general=true;}
-                        if theme::action(ui, "Salvar", p, false).clicked() {
-                            self.end_comparison();
-                            if self.cleaning_target().is_some(){self.notice(Err("Salve a revisão limpa ou descarte a edição antes de salvar o workspace".into()),"");}else{
-                            self.choose(Purpose::SaveSession);
-                            }
-                        }
-                        if ui.add(egui::Button::new(RichText::new("Reconstruir…").color(p.background)).fill(p.primary)).clicked(){self.module=Module::Reconstruction;self.show_reconstruction=true;self.pipeline_tab=if self.reconstruction.worker.is_some(){1}else if self.reconstruction.manifest.is_some(){2}else{0};}
-                        ui.menu_button("Importar…", |ui| {
-                            if ui.button("Fotografias…").clicked() {
-                                self.choose(Purpose::Images);
-                                self.module = Module::Reconstruction;
-                                self.show_reconstruction=true;self.pipeline_tab=0;
-                                self.right_visible = true;
-                                ui.close();
-                            }
-                            if ui.button("Geometria PLY / OBJ…").clicked() {
-                                self.choose(Purpose::Import);
-                                ui.close();
-                            }
-                        });
-                    });
-                });
-                ui.add_space(8.);
-                ui.horizontal(|ui| {
+                    ui.separator();
                     for m in [
+                        Module::Capture,
+                        Module::Reconstruction,
                         Module::Assembly,
                         Module::Inspection,
                         Module::Measures,
@@ -114,20 +101,73 @@ impl Desktop {
                             self.module = m;
                             self.right_visible = true;
                             self.maximized = false;
-                            self.analysis_tab = m == Module::Measures;
-                            if m == Module::Assembly{self.inspector_tab=2;}
-                            if m == Module::Reconstruction {
-                                self.pipeline_tab=if self.reconstruction.worker.is_some(){1}else if self.reconstruction.manifest.is_some(){2}else{0};
-                                self.show_reconstruction = true;
+                            match m {
+                                Module::Capture => {
+                                    self.preparation.open = true;
+                                }
+                                Module::Reconstruction => {
+                                    self.pipeline_tab = if self.reconstruction.worker.is_some() {
+                                        1
+                                    } else if self.reconstruction.manifest.is_some() {
+                                        2
+                                    } else {
+                                        0
+                                    };
+                                    self.show_reconstruction = true;
+                                }
+                                Module::Assembly | Module::Export => {
+                                    self.inspector_tab = 2;
+                                    self.analysis_tab = false;
+                                }
+                                Module::Inspection => {
+                                    self.inspector_tab = 1;
+                                    self.analysis_tab = false;
+                                }
+                                Module::Measures => {
+                                    self.analysis_tab = true;
+                                    self.show_measurements = true;
+                                }
                             }
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("LOCAL · SEM UPLOAD")
-                                .size(10.)
-                                .color(p.secondary),
-                        );
+                        if ui.button("Preferências").clicked() {
+                            self.show_general = true;
+                        }
+                        if theme::action(ui, "Salvar", p, false).clicked() {
+                            self.end_comparison();
+                            if self.cleaning_target().is_some() {
+                                self.notice(
+                                    Err("Salve a revisão limpa ou descarte a edição antes de salvar o workspace".into()),
+                                    "",
+                                );
+                            } else {
+                                self.choose(Purpose::SaveSession);
+                            }
+                        }
+                        ui.menu_button("Importar", |ui| {
+                            if ui.button("Fotografias…").clicked() {
+                                self.module = Module::Capture;
+                                self.preparation.open = true;
+                                self.choose(Purpose::Images);
+                                ui.close();
+                            }
+                            if ui.button("Geometria PLY / OBJ…").clicked() {
+                                self.choose(Purpose::Import);
+                                ui.close();
+                            }
+                        });
+                        if theme::action(ui, "Reconstruir…", p, true).clicked() {
+                            self.module = Module::Reconstruction;
+                            self.show_reconstruction = true;
+                            self.pipeline_tab = if self.reconstruction.worker.is_some() {
+                                1
+                            } else if self.reconstruction.manifest.is_some() {
+                                2
+                            } else {
+                                0
+                            };
+                        }
                     });
                 });
             });
@@ -300,91 +340,104 @@ if ui.button("Sair da comparação").clicked(){self.end_comparison();}return;}
         }
     }
     pub(super) fn viewport_toolbar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("viewport_tools")
-            .frame(
-                egui::Frame::new()
-                    .fill(self.palette().elevated)
-                    .inner_margin(8),
-            )
+        let p = self.palette();
+        egui::Area::new(egui::Id::new("viewport_tools"))
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0., -48.))
+            .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if (!self.left_visible || self.maximized)
-                        && ui.small_button("Estrutura").clicked()
-                    {
-                        self.left_visible = true;
-                        self.maximized = false;
-                    }
-                    egui::ComboBox::from_id_salt("viewport_tool")
-                        .selected_text(match self.tool {
-                            Tool::Select => "Selecionar",
-                            Tool::Pan => "Pan",
-                            Tool::Orbit => "Órbita",
-                        })
-                        .width(100.)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.tool, Tool::Select, "Selecionar");
-                            ui.selectable_value(&mut self.tool, Tool::Pan, "Pan");
-                            ui.selectable_value(&mut self.tool, Tool::Orbit, "Órbita");
-                        });
-                    ui.separator();
-                    ui.menu_button("Câmera…", |ui| {
-                        for (projection, name) in [
-                            (Projection::Perspective, "Perspectiva"),
-                            (Projection::Orthographic, "Ortográfica"),
-                        ] {
-                            if ui
-                                .selectable_label(self.scene.camera.projection == projection, name)
-                                .clicked()
+                egui::Frame::new()
+                    .fill(p.elevated)
+                    .stroke(egui::Stroke::new(1., p.border))
+                    .corner_radius(egui::CornerRadius::same(18))
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if (!self.left_visible || self.maximized)
+                                && ui.small_button("Estrutura").clicked()
                             {
-                                self.stop_transition();
-                                self.scene.camera.projection = projection;
-                                self.dirty = true;
-                                ui.close();
+                                self.left_visible = true;
+                                self.maximized = false;
                             }
-                        }
-                        for name in ["Frontal", "Superior", "Lateral", "Isométrica"] {
-                            if ui.button(name).clicked() {
-                                self.preset(name);
-                                ui.close();
+                            egui::ComboBox::from_id_salt("viewport_tool")
+                                .selected_text(match self.tool {
+                                    Tool::Select => "Selecionar",
+                                    Tool::Pan => "Pan",
+                                    Tool::Orbit => "Órbita",
+                                })
+                                .width(94.)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.tool, Tool::Select, "Selecionar");
+                                    ui.selectable_value(&mut self.tool, Tool::Pan, "Pan");
+                                    ui.selectable_value(&mut self.tool, Tool::Orbit, "Órbita");
+                                });
+                            ui.separator();
+                            ui.menu_button("Câmera", |ui| {
+                                for (projection, name) in [
+                                    (Projection::Perspective, "Perspectiva"),
+                                    (Projection::Orthographic, "Ortográfica"),
+                                ] {
+                                    if ui
+                                        .selectable_label(self.scene.camera.projection == projection, name)
+                                        .clicked()
+                                    {
+                                        self.stop_transition();
+                                        self.scene.camera.projection = projection;
+                                        self.dirty = true;
+                                        ui.close();
+                                    }
+                                }
+                                ui.separator();
+                                for name in ["Frontal", "Superior", "Lateral", "Isométrica"] {
+                                    if ui.button(name).clicked() {
+                                        self.preset(name);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            if ui.button("Enquadrar").clicked() {
+                                self.fit_view();
                             }
-                        }
+                            ui.menu_button("Exibição", |ui| {
+                                if ui
+                                    .button(if self.maximized {
+                                        "Restaurar painéis"
+                                    } else {
+                                        "Maximizar viewport"
+                                    })
+                                    .clicked()
+                                {
+                                    self.maximized = !self.maximized;
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui.checkbox(&mut self.show_clouds, "Nuvens").changed() {
+                                    self.dirty = true;
+                                }
+                                if ui.checkbox(&mut self.show_mesh, "Malhas").changed() {
+                                    self.dirty = true;
+                                }
+                                if ui.checkbox(&mut self.scene.grid, "Grade").changed() {
+                                    self.dirty = true;
+                                }
+                                if ui.checkbox(&mut self.scene.view.rulers, "Réguas").changed() {
+                                    self.dirty = true;
+                                }
+                                if ui.checkbox(&mut self.scene.view.axes, "Eixos").changed() {
+                                    self.dirty = true;
+                                }
+                                if ui.button("Todas as opções…").clicked() {
+                                    self.show_visual = true;
+                                    ui.close();
+                                }
+                            });
+                            if !self.right_visible
+                                && !self.maximized
+                                && ui.small_button("Inspetor").clicked()
+                            {
+                                self.right_visible = true;
+                            }
+                        });
                     });
-                    if ui.button("Enquadrar").clicked() {
-                        self.fit_view();
-                    }
-                    ui.menu_button("Exibição…", |ui| {
-                        if ui
-                            .button(if self.maximized {
-                                "Restaurar painéis"
-                            } else {
-                                "Maximizar viewport"
-                            })
-                            .clicked()
-                        {
-                            self.maximized = !self.maximized;
-                            ui.close();
-                        }
-                        if ui.checkbox(&mut self.scene.grid, "Grade").changed() {
-                            self.dirty = true;
-                        }
-                        if ui.checkbox(&mut self.scene.view.rulers, "Réguas").changed() {
-                            self.dirty = true;
-                        }
-                        if ui.checkbox(&mut self.scene.view.axes, "Eixos").changed() {
-                            self.dirty = true;
-                        }
-                        if ui.button("Todas as opções…").clicked() {
-                            self.show_visual = true;
-                            ui.close();
-                        }
-                    });
-                    if !self.right_visible
-                        && !self.maximized
-                        && ui.small_button("Inspetor").clicked()
-                    {
-                        self.right_visible = true;
-                    }
-                });
             });
     }
     pub(super) fn fit_view(&mut self) {
