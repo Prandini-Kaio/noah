@@ -220,8 +220,8 @@ pub fn from_clean_dense_revision(config: Config, revision_root: &Path) -> Result
         return Err("revisão densa exige Poisson".into());
     }
     let parent = inspect(&config.source)?;
-    if parent.status != Status::Succeeded {
-        return Err("run denso de origem precisa estar concluído".into());
+    if matches!(parent.status, Status::Prepared | Status::Running) {
+        return Err("aguarde o término do processamento denso de origem".into());
     }
     let dense_artifact = required(&parent, "exports/dense.ply")?;
     if dense_artifact.kind != "dense_point_cloud_colmap" {
