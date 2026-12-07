@@ -254,6 +254,81 @@ pub fn parse_oriented_cloud(bytes: &[u8]) -> Result<PointCloud> {
     }
     Ok(PointCloud::new(p.positions, p.colors)?)
 }
+/// Filter an oriented COLMAP point cloud without decoding/re-encoding vertex attributes.
+/// The original binary records (XYZ, normals, density and optional RGB) are copied
+/// byte-for-byte, so Poisson receives the same normals produced by PatchMatch.
+pub fn filter_oriented_cloud(bytes: &[u8], indices: &[usize]) -> Result<Vec<u8>> {
+    let parsed = parse(bytes)?;
+    if !parsed.normals || !parsed.faces.is_empty() {
+        return Err("filtragem Poisson exige nuvem orientada sem faces".into());
+    }
+    if indices.is_empty() || indices.len() > parsed.positions.len() {
+        return Err("seleção densa vazia ou excede a nuvem original".into());
+    }
+
+    let mut header_end = 0usize;
+    let mut binary = false;
+    let mut vertex_count = None;
+    let mut stride = 0usize;
+    let mut found_end = false;
+    for line in bytes.split_inclusive(|b| *b == b'\n') {
+        header_end = header_end.checked_add(line.len()).ok_or("header PLY inválido")?;
+        let text = std::str::from_utf8(line)?.trim_end_matches(['\r', '\n']);
+        if text == "format binary_little_endian 1.0" {
+            binary = true;
+        } else if let Some(value) = text.strip_prefix("element vertex ") {
+            vertex_count = Some(value.parse::<usize>()?);
+        } else if let Some(value) = text.strip_prefix("property ") {
+            let mut parts = value.split_whitespace();
+            let kind = Kind::from(parts.next().ok_or("propriedade PLY inválida")?)?;
+            if parts.next().is_none() {
+                return Err("propriedade PLY inválida".into());
+            }
+            stride = stride.checked_add(match kind {
+                Kind::U8 => 1,
+                Kind::F64 => 8,
+                Kind::F32 | Kind::U32 | Kind::I32 => 4,
+            }).ok_or("stride PLY excedido")?;
+        } else if text.starts_with("element face ") || text.starts_with("property list ") {
+            return Err("nuvem orientada não pode conter faces/listas".into());
+        } else if text == "end_header" {
+            found_end = true;
+            break;
+        }
+    }
+    let count = vertex_count.ok_or("PLY sem contagem de vértices")?;
+    if !found_end || !binary || stride == 0 || header_end > 65536 {
+        return Err("filtragem exige PLY COLMAP binary_little_endian".into());
+    }
+    let body = bytes.get(header_end..).ok_or("PLY truncado")?;
+    if body.len() != count.checked_mul(stride).ok_or("PLY excede limite")? {
+        return Err("tamanho dos registros PLY inválido".into());
+    }
+    let mut previous = None;
+    for &index in indices {
+        if index >= count || previous.is_some_and(|p| index <= p) {
+            return Err("índices da revisão devem ser únicos, crescentes e válidos".into());
+        }
+        previous = Some(index);
+    }
+
+    let header = std::str::from_utf8(&bytes[..header_end])?;
+    let old = format!("element vertex {count}");
+    let new = format!("element vertex {}", indices.len());
+    if !header.contains(&old) {
+        return Err("header PLY sem elemento vertex esperado".into());
+    }
+    let filtered_header = header.replacen(&old, &new, 1);
+    let mut output = Vec::with_capacity(filtered_header.len() + indices.len() * stride);
+    output.extend_from_slice(filtered_header.as_bytes());
+    for &index in indices {
+        let start = index.checked_mul(stride).ok_or("offset PLY excedido")?;
+        output.extend_from_slice(&body[start..start + stride]);
+    }
+    parse_oriented_cloud(&output)?;
+    Ok(output)
+}
+
 /// OBJ contains geometry only; input PLY normals/colors are preserved in the raw artifact.
 pub fn encode_obj(mesh: &TriangleMesh) -> Result<Vec<u8>> {
     use std::fmt::Write;
