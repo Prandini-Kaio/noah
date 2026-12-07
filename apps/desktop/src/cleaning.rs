@@ -105,8 +105,8 @@ impl Desktop {
             let run_root = source_entry.path.parent().and_then(Path::parent)
                 .ok_or("não foi possível localizar o run da nuvem densa")?;
             let manifest = noah_pipeline::inspect(run_root)?;
-            if manifest.status != noah_pipeline::Status::Succeeded {
-                return Err("a origem densa precisa ser um run concluído".into());
+            if matches!(manifest.status, noah_pipeline::Status::Prepared | noah_pipeline::Status::Running) {
+                return Err("aguarde o término do processamento antes de editar a nuvem densa".into());
             }
             let artifact = manifest.artifacts.iter()
                 .find(|a| a.path == "exports/dense.ply" && a.kind == "dense_point_cloud_colmap")
