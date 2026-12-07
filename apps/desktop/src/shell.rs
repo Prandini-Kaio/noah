@@ -86,7 +86,7 @@ impl Desktop {
                             self.choose(Purpose::SaveSession);
                             }
                         }
-                        if ui.add(egui::Button::new(RichText::new("Reconstruir…").color(p.background)).fill(p.primary)).clicked(){self.show_reconstruction=true;self.pipeline_tab=if self.reconstruction.worker.is_some(){1}else if self.reconstruction.manifest.is_some(){2}else{0};}
+                        if ui.add(egui::Button::new(RichText::new("Reconstruir…").color(p.background)).fill(p.primary)).clicked(){self.module=Module::Reconstruction;self.show_reconstruction=true;self.pipeline_tab=if self.reconstruction.worker.is_some(){1}else if self.reconstruction.manifest.is_some(){2}else{0};}
                         ui.menu_button("Importar…", |ui| {
                             if ui.button("Fotografias…").clicked() {
                                 self.choose(Purpose::Images);
@@ -105,7 +105,6 @@ impl Desktop {
                 ui.add_space(8.);
                 ui.horizontal(|ui| {
                     for m in [
-                        Module::Reconstruction,
                         Module::Assembly,
                         Module::Inspection,
                         Module::Measures,
@@ -260,8 +259,6 @@ if ui.button("Sair da comparação").clicked(){self.end_comparison();}return;}
                     if ui.button("Medir e anotar…").clicked(){self.show_measurements=true;}
                     if ui.add_enabled(self.scene.selected.as_ref().is_some_and(|id|self.scene.items.iter().any(|i|&i.id==id)),egui::Button::new("Exportar objeto montado…")).clicked(){self.choose(Purpose::Export);}
                     if ui.button("Exportar relatório…").clicked(){self.choose(Purpose::ExportMeasurements);}
-                    ui.separator();if ui.button("Configurar reconstrução…").clicked(){self.show_reconstruction=true;self.pipeline_tab=0;}
-if ui.button("Configurações gerais…").clicked(){self.show_general=true;}
                 }
             }});});
         });
