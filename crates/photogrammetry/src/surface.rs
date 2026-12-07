@@ -155,7 +155,11 @@ fn copy_registered(
 /// Independently solidify an existing OBJ mesh; does not invoke COLMAP or alter its source.
 pub fn solidify_obj(input: &Path, output: &Path) -> Result<()> {
     let input = fs::canonicalize(input)?;
+    let source_hash = hash_file(&input, noah_storage::MAX_PLY_BYTES)?.0;
     let bytes = read_bounded(&input, noah_storage::MAX_PLY_BYTES)?;
+    if hash_file(&input, noah_storage::MAX_PLY_BYTES)?.0 != source_hash {
+        return Err("malha de origem foi alterada durante a solidificação".into());
+    }
     let mesh = noah_storage::obj::parse(&bytes)?;
     let before = noah_geometry::topology::inspect(&mesh);
     let result = noah_geometry::topology::close_boundaries(
@@ -167,7 +171,7 @@ pub fn solidify_obj(input: &Path, output: &Path) -> Result<()> {
     let metadata = serde_json::json!({
         "schema_version": 1,
         "source_path": input,
-        "source_sha256": hash_file(&input, noah_storage::MAX_PLY_BYTES)?.0,
+        "source_sha256": source_hash,
         "method": "small_boundary_loop_fan_cap",
         "unit": "unknown",
         "metrology_validated": false,
