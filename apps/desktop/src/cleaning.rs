@@ -158,6 +158,7 @@ impl Desktop {
             id: item.id.clone(),
             cloud: cloud.clone(),
             source,
+            oriented_ply,
             active: vec![true; n],
             selection: vec![false; n],
             candidate: None,
