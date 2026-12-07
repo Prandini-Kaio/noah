@@ -356,7 +356,43 @@ pub fn encode_obj(mesh: &TriangleMesh) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_mesh;
+    use super::{filter_oriented_cloud, parse_mesh, parse_oriented_cloud};
+
+    #[test]
+    fn filters_oriented_binary_cloud_without_losing_normals_or_density() {
+        let header = concat!(
+            "ply\n",
+            "format binary_little_endian 1.0\n",
+            "element vertex 3\n",
+            "property float x\n",
+            "property float y\n",
+            "property float z\n",
+            "property float nx\n",
+            "property float ny\n",
+            "property float nz\n",
+            "property float value\n",
+            "property uchar red\n",
+            "property uchar green\n",
+            "property uchar blue\n",
+            "end_header\n",
+        );
+        let mut bytes = header.as_bytes().to_vec();
+        for (i, p) in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].iter().enumerate() {
+            for v in [p[0], p[1], p[2], 0.0, 0.0, 1.0, (i + 1) as f32] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            bytes.extend_from_slice(&[i as u8, 20, 30]);
+        }
+        let filtered = filter_oriented_cloud(&bytes, &[0, 2]).unwrap();
+        let cloud = parse_oriented_cloud(&filtered).unwrap();
+        assert_eq!(cloud.positions(), &[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        assert_eq!(cloud.colors().unwrap(), &[[0, 20, 30], [2, 20, 30]]);
+        assert_eq!(filtered.len(), header.len() + 2 * 31);
+        let original_body = &bytes[header.len()..];
+        let filtered_body = &filtered[header.len()..];
+        assert_eq!(&filtered_body[..31], &original_body[..31]);
+        assert_eq!(&filtered_body[31..], &original_body[62..93]);
+    }
 
     #[test]
     fn parses_binary_ply_with_signed_int_face_list_count() {
