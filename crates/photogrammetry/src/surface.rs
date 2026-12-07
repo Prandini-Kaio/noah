@@ -296,6 +296,7 @@ pub fn from_clean_dense_revision(config: Config, revision_root: &Path) -> Result
             &serde_json::to_vec_pretty(&parent)?,
         )?;
         job.artifact("parent-run.json", "parent_manifest_snapshot")?;
+        fs::create_dir(job.root().join("exports"))?;
         fs::create_dir(job.root().join(format!("model-{model}")))?;
         for file in ["cameras.txt", "images.txt", "points3D.txt"] {
             let relative = format!("model-{model}/{file}");
@@ -324,7 +325,6 @@ pub fn from_clean_dense_revision(config: Config, revision_root: &Path) -> Result
         )?;
         write_new(&job.root().join("cleaning.json"), &revision_meta)?;
         job.artifact("cleaning.json", "dense_cloud_cleaning_revision")?;
-        fs::create_dir(job.root().join("exports"))?;
         write_new(&job.root().join("exports/dense.ply"), &cleaned)?;
         export_dense_preview(&mut job)?;
         mesh(&mut job, Method::PoissonDense, Path::new(""))?;
